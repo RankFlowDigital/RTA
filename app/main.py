@@ -8,8 +8,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException  # base class: also catches router 404s
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
+from . import cf_access
 from .auth import NotLoggedIn, PendingApproval
 from .config import BASE_DIR, settings
 from .database import SessionLocal, init_db
@@ -37,6 +39,13 @@ def create_app() -> FastAPI:
     async def private_network_only(request: Request, call_next):
         if settings.PRIVATE_NETWORK_ONLY and request.client and not _is_private(request.client.host):
             return HTMLResponse("This system is only available on the local network.", status_code=403)
+        if cf_access.via_cloudflare(request.headers):
+            # Came in through Cloudflare (Tunnel): it looks local, so require a valid Cloudflare Access token.
+            ok, info = await run_in_threadpool(cf_access.verify, request.headers.get("cf-access-jwt-assertion", ""))
+            if not ok:
+                log.warning("Refused a request through Cloudflare: %s", info)
+                return HTMLResponse("Access denied. Sign in through the company login page first.", status_code=403)
+            request.state.cf_access_email = info
         response = await call_next(request)
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
