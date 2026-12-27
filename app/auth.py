@@ -9,6 +9,7 @@ import secrets
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .database import get_db
 from .models import ROLE_ADMIN, ROLE_EMPLOYEE, User
 
@@ -83,6 +84,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User | 
     if user is None or not user.is_active:
         request.session.clear()
         return None
+    if settings.DEVICE_LOCK_ENABLED:
+        # Device lock: the cookie must point at a live server-side session on a still-approved device.
+        from .services import devices
+        if not devices.session_ok(db, request.session.get("sid"), user, devices.client_ip(request)):
+            request.session.clear()
+            return None
     return user
 
 

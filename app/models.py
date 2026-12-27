@@ -304,3 +304,60 @@ class PaymentReport(Base):
     summary_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")  # totals, counts, warnings
     content_text: Mapped[str] = mapped_column(Text, nullable=False, default="")    # email-ready text
     content_html: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+# ---------------------------------------------------------------- device lock
+
+DEVICE_PENDING = "pending"
+DEVICE_APPROVED = "approved"
+DEVICE_REJECTED = "rejected"
+DEVICE_REVOKED = "revoked"
+DEVICE_KINDS = {"key": "Browser key (cannot be copied out of the browser)",
+                "secret": "Browser secret (HTTP fallback, weaker)"}
+
+
+class Device(Base):
+    """A browser installation on a phone or computer that an admin approved (or has yet to approve)."""
+    __tablename__ = "devices"
+    __table_args__ = (UniqueConstraint("user_id", "fingerprint", name="uq_device_user_fp"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="key")
+    public_key: Mapped[str] = mapped_column(Text, nullable=False, default="")   # base64 SPKI for kind "key"
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # sha256 hex
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default=DEVICE_PENDING)
+    user_agent: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    created_ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+
+class UserSession(Base):
+    """Server-side login session tied to one device, so it can be ended at once."""
+    __tablename__ = "user_sessions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)            # sha256 hex of the cookie token
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class DeviceEvent(Base):
+    """Append-only record of device registration, decisions, revocations and login attempts."""
+    __tablename__ = "device_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts_utc: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    event: Mapped[str] = mapped_column(String(48), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    device_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
