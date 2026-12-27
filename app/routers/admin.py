@@ -18,7 +18,7 @@ from ..models import (APPROVAL_APPROVED, APPROVAL_PENDING, APPROVAL_REJECTED, CO
                       EMPLOYMENT_TYPES, EXCEPTION_KINDS, OUTAGE_KINDS, PAY_BASES, PAYMENT_ROUTES, PAYOUT_FREQUENCIES, ROLE_EMPLOYEE,
                       TIMEZONE_LABELS, BreakEvent, CorrectionRequest, DayException, Invite, Outage, PaymentReport, PayRate,
                       ScheduleVersion, User, WorkSession)
-from ..services import (absences, additional_work, attendance, audit, corrections, deadline, exports, invites, mdns, overrides, payment_report, payroll,
+from ..services import (absences, additional_work, attendance, devices, audit, corrections, deadline, exports, invites, mdns, overrides, payment_report, payroll,
                         recovery, retention, system_log)
 from ..services import schedule as sched_svc
 from ..services.attendance import ActionError
@@ -294,8 +294,13 @@ def employee_toggle(emp_id: int, request: Request, user: User = Depends(require_
     audit.record(db, user, e, "user", e.id, "is_active", e.is_active, new,
                  reason or ("Reactivated" if new else "Deactivated"))
     e.is_active = new
+    ended = 0
+    if not new:
+        # A deactivated person keeps no approved device and no live session.
+        ended = devices.revoke_all_for_user(db, e.id, user.full_name, "account deactivated")
     db.commit()
-    flash(request, f"{e.full_name} {'reactivated' if new else 'deactivated'}.")
+    flash(request, f"{e.full_name} {'reactivated' if new else 'deactivated'}."
+                   + (f" {ended} approved device(s) revoked." if ended else ""))
     return _back(request, "/admin/employees")
 
 
@@ -1294,3 +1299,63 @@ def settings_absence_clear(request: Request, user: User = Depends(require_admin)
         db.rollback()
         flash(request, str(ex), "error")
     return _back(request, "/admin/attendance")
+
+
+# ---------------------------------------------------------------- devices (device lock)
+
+@router.get("/devices")
+def devices_page(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
+                 employee_id: int = 0):
+    from ..models import DEVICE_KINDS
+    people = {u.id: u for u in db.execute(select(User)).scalars()}
+    rows = devices.listing(db, employee_id)
+    return render(request, "admin/devices.html", {
+        "user": user, "rows": rows, "people": people, "employee_id": employee_id,
+        "employees": sorted(people.values(), key=lambda u: u.full_name.lower()),
+        "events": devices.recent_events(db, employee_id), "kinds": DEVICE_KINDS,
+        "lock_on": settings.DEVICE_LOCK_ENABLED, "max_devices": settings.MAX_DEVICES_PER_USER,
+        "secret_ok": settings.DEVICE_ALLOW_SECRET_FALLBACK,
+        "approved_counts": {uid: devices.approved_count(db, uid) for uid in people}})
+
+
+@router.post("/devices/{device_id}/{action}", dependencies=[Depends(verify_csrf)])
+def devices_action(device_id: int, action: str, request: Request, user: User = Depends(require_admin),
+                   db: Session = Depends(get_db), name: str = Form(""), reason: str = Form("")):
+    from ..models import Device
+    dev = db.get(Device, device_id)
+    if dev is None:
+        raise HTTPException(404, "Device not found.")
+    owner = db.get(User, dev.user_id)
+    ip = devices.client_ip(request)
+    try:
+        if action == "approve":
+            old = dev.status
+            devices.approve(db, dev, user.full_name, name, ip)
+            audit.record(db, user, owner, "device", dev.id, "status", old, "approved",
+                         reason.strip() or f"Device approved: {dev.name}")
+            msg = f"Approved {dev.name} for {owner.full_name}."
+        elif action == "reject":
+            devices.reject(db, dev, user.full_name, reason.strip(), ip)
+            audit.record(db, user, owner, "device", dev.id, "status", "pending", "rejected",
+                         reason.strip() or f"Device rejected: {dev.name}")
+            msg = f"Rejected {dev.name}."
+        elif action == "revoke":
+            if not reason.strip():
+                raise devices.DeviceError("A reason is required to revoke a device.")
+            n = devices.revoke(db, dev, user.full_name, reason.strip(), ip)
+            audit.record(db, user, owner, "device", dev.id, "status", "approved", "revoked", reason.strip())
+            msg = f"Revoked {dev.name} for {owner.full_name}; {n} open session(s) ended."
+        elif action == "rename":
+            if not name.strip():
+                raise devices.DeviceError("Enter a name.")
+            audit.record(db, user, owner, "device", dev.id, "name", dev.name, name.strip()[:128], "Device renamed")
+            dev.name = name.strip()[:128]
+            msg = "Device renamed."
+        else:
+            raise HTTPException(404, "Unknown action.")
+        db.commit()
+        flash(request, msg)
+    except devices.DeviceError as ex:
+        db.rollback()
+        flash(request, str(ex), "error")
+    return _back(request, "/admin/devices")
