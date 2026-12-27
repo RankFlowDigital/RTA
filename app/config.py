@@ -1,0 +1,67 @@
+"""Local settings loaded from .env (see .env.example)."""
+from __future__ import annotations
+
+import os
+import secrets
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+ENV_PATH = BASE_DIR / ".env"
+load_dotenv(ENV_PATH)
+
+
+def _bool(name: str, default: bool) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _secret_key() -> str:
+    key = os.getenv("SECRET_KEY", "").strip()
+    if key:
+        return key
+    # Generate once and persist so sessions survive restarts.
+    key_file = BASE_DIR / "data" / ".secret_key"
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    if key_file.exists():
+        return key_file.read_text().strip()
+    key = secrets.token_hex(32)
+    key_file.write_text(key)
+    return key
+
+
+DATA_ROOT = Path(os.getenv("DATA_ROOT", str(BASE_DIR)))
+
+
+class Settings:
+    APP_NAME = "Local Attendance & Payroll Tracker"
+    HOST: str = os.getenv("HOST", "0.0.0.0")
+    PORT: int = int(os.getenv("PORT", "8000"))
+    PRIVATE_NETWORK_ONLY: bool = _bool("PRIVATE_NETWORK_ONLY", True)
+    DATABASE_PATH: Path = Path(os.getenv("DATABASE_PATH", str(DATA_ROOT / "data" / "attendance.db")))
+    SECRET_KEY: str = _secret_key()
+    SESSION_MAX_AGE: int = int(os.getenv("SESSION_MAX_AGE_SECONDS", str(12 * 3600)))
+    RETENTION_DAYS: int = int(os.getenv("RETENTION_DAYS", "30"))
+    RETENTION_HOUR: int = int(os.getenv("RETENTION_HOUR", "2"))
+    ABSENCE_CHECK_MINUTES: int = int(os.getenv("ABSENCE_CHECK_MINUTES", "10"))
+    SERVER_TIMEZONE: str = os.getenv("SERVER_TIMEZONE", "Asia/Manila")
+    EXPORT_DIR: Path = DATA_ROOT / "exports"
+    BACKUP_DIR: Path = DATA_ROOT / "backups"
+    LOG_DIR: Path = DATA_ROOT / "logs"
+    ENABLE_SCHEDULER: bool = _bool("ENABLE_SCHEDULER", True)
+    # Friendly LAN name announced over mDNS: http://<MDNS_NAME>.local:<PORT>
+    ENABLE_MDNS: bool = _bool("ENABLE_MDNS", True)
+    MDNS_NAME: str = os.getenv("MDNS_NAME", "attendance").strip().lower() or "attendance"
+    # Default order for USD contractors in payroll and the payment report until an admin saves one in
+    # System settings. Kept in .env so no real names live in the source code.
+    USD_DISPLAY_ORDER: str = os.getenv("USD_DISPLAY_ORDER", "").strip()
+
+    SUPPORTED_TIMEZONES = ["Asia/Manila", "America/Los_Angeles"]
+
+    def ensure_dirs(self) -> None:
+        for d in (self.DATABASE_PATH.parent, self.EXPORT_DIR / "payroll", self.EXPORT_DIR / "monthly",
+                  self.BACKUP_DIR, self.LOG_DIR):
+            d.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()
