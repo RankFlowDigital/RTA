@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Export center · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Export center</h1>
+<p class="lede">All files are saved on this PC in <code>{{ export_dir }}</code>. Upload the monthly files to Google Drive manually when needed.</p>
+<div class="card">
+  <h2 style="margin-top:0">Payroll report for any date range</h2>
+  <p class="muted">Pick any start and end date — for example the current pay cycle while it is still running. Includes all pay columns, hourly/minute rates and deduction reasons. The file reflects the data at the moment you export it; to freeze a pay period permanently, use <em>Finalize</em> on the <a href="/admin/payroll">Payroll</a> page.</p>
+  <form method="post" action="/admin/exports/payroll" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label class="muted">Employee</label><select name="employee_id"><option value="0">All</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="muted">From</label><input type="date" name="start" value="{{ range_start }}" required></div>
+    <div><label class="muted">To</label><input type="date" name="end" value="{{ range_end }}" required></div>
+    <div class="auto"><button class="btn" type="submit" name="download" value="xlsx">Download Excel</button></div>
+    <div class="auto"><button class="btn ghost" type="submit" name="download" value="csv">Download CSV</button></div>
+    <div class="auto"><button class="btn ghost" type="submit" name="download" value="">Save only</button></div>
+  </form>
+  <p class="muted" style="margin-bottom:0">Downloaded files are also kept in <code>exports/payroll/</code> and listed below.</p>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Attendance export (no pay data)</h2>
+  <form method="post" action="/admin/exports/attendance" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label class="muted">Employee</label><select name="employee_id"><option value="0">All</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="muted">From</label><input type="date" name="start" required></div>
+    <div><label class="muted">To</label><input type="date" name="end" value="{{ today }}" required></div>
+    <div class="auto"><button class="btn" type="submit">Export Excel + CSV</button></div>
+  </form>
+  <p class="muted" style="margin-bottom:0">Payroll files are created from the <a href="/admin/payroll">Payroll</a> page (Finalize), monthly files from the <a href="/admin/monthly">Monthly</a> page.</p>
+</div>
+<div class="table-wrap"><table>
+<tr><th>Folder</th><th>File</th><th>Modified</th><th class="num">Size</th><th></th></tr>
+{% for f in files %}<tr><td>{{ f.folder }}</td><td>{{ f.name }}</td><td>{{ f.modified }}</td><td class="num">{{ (f.size / 1024)|round(1) }} KB</td><td><a class="btn small ghost" href="/admin/exports/download/{{ f.rel }}">Download</a></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No export files yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

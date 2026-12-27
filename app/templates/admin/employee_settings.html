@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}{{ emp.full_name }} settings · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ emp.full_name }}
+  {% if emp.approval_status == 'pending' %}<span class="pill warn">pending approval</span>
+  {% elif emp.approval_status == 'rejected' %}<span class="pill bad">rejected</span>
+  {% else %}<span class="pill {{ 'ok' if emp.is_active else 'bad' }}">{{ 'active' if emp.is_active else 'inactive' }}</span>{% endif %}</h1>
+<p class="lede"><a href="/admin/employees">← Employees</a> · <a href="/admin/attendance?employee_id={{ emp.id }}">Attendance</a> · <a href="/admin/audit?employee_id={{ emp.id }}">Audit log</a></p>
+
+{% if on_default and emp.approval_status == 'approved' %}
+<div class="flash warn" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+  <span><strong>Following the global default shift schedule</strong> — {{ default_schedule.start_time }}–{{ default_schedule.end_time }} {{ tz_labels.get(default_schedule.timezone, default_schedule.timezone) }}. Add a schedule version below to give this employee their own schedule; it will take priority.</span>
+  <a class="btn small ghost" href="/admin/settings#default-schedule">Edit default</a>
+</div>
+{% endif %}
+{% if emp.approval_status == 'pending' %}
+<div class="card" style="border-color:#f6dfae;background:#fffaf0">
+  <h2 style="margin-top:0">Approve this account</h2>
+  <p class="muted">Signed up as <strong>{{ emp.username }}</strong> on {{ emp.created_at.strftime('%Y-%m-%d %H:%M') }} UTC. Set the schedule and pay below; the employee can clock in as soon as you approve. Pay settings are never shown to the employee.</p>
+  <form method="post" action="/admin/employees/{{ emp.id }}/approve" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label style="margin-bottom:8px"><input type="checkbox" name="use_default_schedule" value="1" id="use-default" onchange="document.getElementById('sched-fields').style.opacity=this.checked?'.45':'1';document.querySelectorAll('#sched-fields input,#sched-fields select').forEach(function(x){x.disabled=this.checked}.bind(this))"> Follow the <strong>global default shift schedule</strong> ({{ default_schedule.start_time }}–{{ default_schedule.end_time }} {{ default_schedule.timezone }}) — no individual schedule; future changes to the default apply automatically</label>
+    <div id="sched-fields">
+    <div class="row">
+      <div><label>Timezone</label><select name="timezone">{% for tz in timezones %}<option value="{{ tz }}" {{ 'selected' if default_schedule.timezone == tz }}>{{ tz_labels.get(tz, tz) }}</option>{% endfor %}</select></div>
+      <div><label>Shift start</label><input type="time" name="start_time" value="{{ default_schedule.start_time }}" required></div>
+      <div><label>Shift end</label><input type="time" name="end_time" value="{{ default_schedule.end_time }}" required></div>
+      <div><label>Grace (min)</label><input type="number" name="grace_minutes" min="0" max="240" value="{{ default_schedule.grace_minutes }}"></div>
+    </div>
+    <label>Workdays (unchecked = days off)</label>
+    <div>{% set wd = default_schedule.workdays.split(',') %}{% for i in range(7) %}<label style="display:inline-flex;margin-right:10px"><input type="checkbox" name="workdays" value="{{ i }}" {{ 'checked' if i|string in wd }}> {{ weekdays[i] }}</label>{% endfor %}</div>
+    </div>
+    <div class="row">
+      <div><label>Pay type</label><select name="pay_type"><option value="daily">Daily rate (8 paid hours)</option><option value="hourly">Hourly rate</option></select></div>
+      <div><label>Currency</label><select name="currency">{% for c, sym in currencies.items() %}<option value="{{ c }}">{{ c }} ({{ sym }})</option>{% endfor %}</select></div>
+      <div><label>Rate</label><input type="number" step="0.01" min="0" name="rate" required></div>
+      <div><label>Effective from</label><input type="date" name="effective_from" value="{{ today }}" required></div>
+    </div>
+    <label>Note (logged)</label><input type="text" name="reason" placeholder="optional">
+    <div class="form-actions"><button class="btn ok" type="submit">Approve &amp; activate</button></div>
+  </form>
+  <form method="post" action="/admin/employees/{{ emp.id }}/reject" class="row" style="margin-top:12px" onsubmit="return confirm('Reject this account?')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><input type="text" name="reason" placeholder="Reason for rejecting (logged)"></div>
+    <div class="auto"><button class="btn ghost bad" type="submit">Reject account</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="grid">
+<div class="card">
+  <h2 style="margin-top:0">Profile</h2>
+  <form method="post" action="/admin/employees/{{ emp.id }}/edit" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Full name</label><input type="text" name="full_name" value="{{ emp.full_name }}" required>
+    <label>Username</label><input type="text" name="username" value="{{ emp.username }}" required>
+    <label>Reason (logged)</label><input type="text" name="reason" placeholder="Why is this changing?">
+    <div class="form-actions"><button class="btn" type="submit">Save profile</button></div>
+  </form>
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <form method="post" action="/admin/employees/{{ emp.id }}/password" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Reset password</label><input type="text" name="password" placeholder="New password (min 8)" required>
+    <div class="form-actions"><button class="btn warn" type="submit">Reset password</button></div>
+  </form>
+  <form method="post" action="/admin/employees/{{ emp.id }}/toggle" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn ghost {{ 'bad' if emp.is_active else 'ok' }}" type="submit">{{ 'Deactivate employee' if emp.is_active else 'Reactivate employee' }}</button>
+  </form>
+</div>
+
+{% if emp.approval_status != 'pending' %}
+<div class="card">
+  <h2 style="margin-top:0">New schedule version</h2>
+  <p class="muted">Adding a version with a later effective date leaves earlier days exactly as they were.</p>
+  <form method="post" action="/admin/employees/{{ emp.id }}/schedule" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Effective from</label><input type="date" name="effective_from" value="{{ today }}" required></div>
+      <div><label>Timezone</label><select name="timezone">{% for tz in timezones %}<option value="{{ tz }}" {{ 'selected' if current and current.timezone == tz }}>{{ tz_labels.get(tz, tz) }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div><label>Start</label><input type="time" name="start_time" value="{{ current.start_time.strftime('%H:%M') if current else '09:00' }}" required></div>
+      <div><label>End</label><input type="time" name="end_time" value="{{ current.end_time.strftime('%H:%M') if current else '17:30' }}" required></div>
+      <div><label>Grace (min)</label><input type="number" name="grace_minutes" min="0" max="240" value="{{ current.grace_minutes if current else 0 }}"></div>
+    </div>
+    <label>Workdays</label>
+    <div>{% for i in range(7) %}<label style="display:inline-block;margin-right:10px"><input type="checkbox" name="workdays" value="{{ i }}" {{ 'checked' if (current and i in current.workday_set) or (not current and i < 5) }}> {{ weekdays[i] }}</label>{% endfor %}</div>
+    <div class="row">
+      <div><label>Standard paid minutes/day</label><input type="number" name="standard_paid_minutes" min="60" max="1440" value="{{ current.standard_paid_minutes if current else 480 }}"></div>
+      <div><label>Break allowance (min)</label><input type="number" name="break_allowance_minutes" min="0" max="480" value="{{ current.break_allowance_minutes if current else 90 }}"></div>
+      <div><label>Paid break (min)</label><input type="number" name="paid_break_minutes" min="0" max="480" value="{{ current.paid_break_minutes if current else 30 }}"></div>
+    </div>
+    <label>Reason (logged)</label><input type="text" name="reason" placeholder="e.g. Moved to Pacific shift">
+    <div class="form-actions"><button class="btn ok" type="submit">Save schedule version</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">New pay rate version</h2>
+  <p class="muted">A later rate never changes past payroll: each day uses the rate effective on that day.</p>
+  <form method="post" action="/admin/employees/{{ emp.id }}/rate" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Effective from</label><input type="date" name="effective_from" value="{{ today }}" required></div>
+      <div><label>Pay type</label><select name="pay_type"><option value="daily">Daily rate (8 paid hours)</option><option value="hourly">Hourly rate</option></select></div>
+      <div><label>Currency</label><select name="currency">{% for c, sym in currencies.items() %}<option value="{{ c }}" {{ 'selected' if rates and rates[0].currency == c }}>{{ c }} ({{ sym }})</option>{% endfor %}</select></div>
+      <div><label>Rate</label><input type="number" step="0.01" min="0" name="rate" required></div>
+    </div>
+    <p class="muted">A 9-hour shift = 8 paid hours + 60 min unpaid break; the 30-min paid break is inside the 8 paid hours. Daily rate = those 8 paid hours. Hourly rate = daily ÷ 8; minute rate = hourly ÷ 60.</p>
+    <label>Reason (logged)</label><input type="text" name="reason" placeholder="e.g. Annual increase">
+    <div class="form-actions"><button class="btn ok" type="submit">Save rate version</button></div>
+  </form>
+</div>
+
+{% if pp %}
+<div class="card" id="payment">
+  <h2 style="margin-top:0">Payment profile <span class="pill info">admin only</span></h2>
+  <p class="muted">Used by Payroll → Generate Payment Report. Currency and hourly/daily rate come from the current pay rate version above{% if rates %}: <strong>{{ rates[0].currency }} {{ '{:,.2f}'.format(rates[0].rate|float) }} {{ 'per day' if rates[0].pay_type == 'daily' else 'per hour' }}</strong>{% else %} — <strong>no rate set yet</strong>{% endif %}. Employees never see these fields.</p>
+  <form method="post" action="/admin/employees/{{ emp.id }}/payment-profile" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Full name</label><input type="text" value="{{ emp.full_name }}" readonly></div>
+      <div><label>Role</label><input type="text" name="role" value="{{ pp.role }}" placeholder="e.g. Video Editor"></div>
+    </div>
+    <div class="row">
+      <div><label>Employment type</label><select name="employment_type">{% for k, v in employment_types.items() %}<option value="{{ k }}" {{ 'selected' if pp.employment_type == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Payout frequency</label><select name="payout_frequency">{% for k, v in payout_frequencies.items() %}<option value="{{ k }}" {{ 'selected' if pp.payout_frequency == k }}>{{ v }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div><label>Pay basis</label><select name="pay_basis">{% for k, v in pay_bases.items() %}<option value="{{ k }}" {{ 'selected' if pp.pay_basis == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Fixed amount per pay period (fixed basis only)</label><input type="text" name="fixed_amount" value="{{ pp.fixed_amount }}" placeholder="e.g. 15000.00" inputmode="decimal"></div>
+    </div>
+    <p class="muted">Hourly / Daily: the report uses the RTA payroll net pay for the period and shows the final paid hours. Fixed: the saved amount per pay period is the base (a monthly amount is <em>not</em> assumed to be ÷ 2), minus the same payroll deductions for the period.</p>
+    <div class="row">
+      <div><label>Wise recipient email / payout details</label><input type="text" name="wise_email" value="{{ pp.wise_email }}" placeholder="contractor@example.com"></div>
+      <div><label>Payment route</label><select name="payment_route">{% for k, v in payment_routes.items() %}<option value="{{ k }}" {{ 'selected' if pp.payment_route == k }}>{{ v }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div><label>Include in payment report</label><select name="include_in_report"><option value="yes" {{ 'selected' if pp.include_in_report }}>Yes</option><option value="no" {{ 'selected' if not pp.include_in_report }}>No</option></select></div>
+      <div><label>Reason (logged)</label><input type="text" name="reason" placeholder="Why is this changing?"></div>
+    </div>
+    <label>Admin notes (optional)</label><textarea name="admin_notes" rows="2">{{ pp.admin_notes }}</textarea>
+    <div class="form-actions"><button class="btn ok" type="submit">Save payment profile</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0">Day exception</h2>
+  <p class="muted">One-day override: day off, holiday, leave, approved exception, or a temporary working day.</p>
+  <form method="post" action="/admin/employees/{{ emp.id }}/exception" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Date</label><input type="date" name="date" value="{{ today }}" required></div>
+      <div><label>Kind</label><select name="kind">{% for k, v in exception_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}<option value="remove">— Remove exception —</option></select></div>
+    </div>
+    <label>Note / reason (logged)</label><input type="text" name="note" placeholder="e.g. Company holiday">
+    <div class="form-actions"><button class="btn" type="submit">Save exception</button></div>
+  </form>
+</div>
+{% endif %}
+</div>
+
+<h2>Schedule versions</h2>
+<div class="table-wrap"><table>
+<tr><th>Effective from</th><th>Timezone</th><th>Shift</th><th>Workdays</th><th class="num">Grace</th><th class="num">Paid min</th><th class="num">Break / paid</th></tr>
+{% for s in schedules %}<tr><td>{{ s.effective_from }}</td><td>{{ s.timezone }}</td><td>{{ s.start_time.strftime('%H:%M') }}–{{ s.end_time.strftime('%H:%M') }}</td>
+<td>{% for i in s.workday_set|sort %}{{ weekdays[i] }} {% endfor %}</td><td class="num">{{ s.grace_minutes }}</td><td class="num">{{ s.standard_paid_minutes }}</td><td class="num">{{ s.break_allowance_minutes }} / {{ s.paid_break_minutes }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No individual schedule — this employee follows the <a href="/admin/settings#default-schedule">global default shift schedule</a>.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Pay rate versions</h2>
+<div class="table-wrap"><table>
+<tr><th>Effective from</th><th>Type</th><th>Currency</th><th class="num">Rate</th><th class="num">Hourly</th><th class="num">Per minute</th></tr>
+{% for r in rates %}{% set hourly = (r.rate / 8) if r.pay_type == 'daily' else r.rate %}
+<tr><td>{{ r.effective_from }}</td><td>{{ r.pay_type }}</td><td>{{ r.currency }}</td><td class="num">{{ currencies.get(r.currency, '') }}{{ '%.2f'|format(r.rate) }}</td><td class="num">{{ '%.2f'|format(hourly) }}</td><td class="num">{{ '%.4f'|format(hourly / 60) }}</td></tr>{% endfor %}
+</table></div>
+
+<h2>Day exceptions</h2>
+<div class="table-wrap"><table>
+<tr><th>Date</th><th>Kind</th><th>Note</th></tr>
+{% for x in exceptions %}<tr><td>{{ x.date }}</td><td>{{ exception_kinds.get(x.kind, x.kind) }}</td><td>{{ x.note }}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">None</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

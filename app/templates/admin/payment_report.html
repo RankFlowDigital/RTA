@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Payment report · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Generate Payment Report <span class="pill info">admin only</span></h1>
+<p class="lede">Email-ready Wise payout list for one pay period. Amounts come from the RTA payroll engine (final paid hours inside the shift, after late / early-logout / unpaid-break deductions and approved corrections). Employees never see this page.</p>
+
+<div class="card">
+  <form method="get" action="/admin/payroll/payment-report" class="row">
+    <div><label>Pay period</label>
+      <select name="period" onchange="var v=this.value.split('|');this.form.start.value=v[0];this.form.end.value=v[1];">
+        <option value="|">Custom range…</option>
+        {% for s, e in periods %}<option value="{{ s }}|{{ e }}" {{ 'selected' if sel and s == sel[0] and e == sel[1] }}>{{ s }} → {{ e }}{% if s <= today <= e %} (current){% endif %}</option>{% endfor %}
+      </select></div>
+    <div><label>Start</label><input type="date" name="start" value="{{ sel[0] }}" required></div>
+    <div><label>End</label><input type="date" name="end" value="{{ sel[1] }}" required></div>
+    <div class="auto"><button class="btn" type="submit">Load period</button></div>
+    <div class="auto"><a class="btn ghost" href="/admin/payroll/payment-reports">View previous payment reports</a></div>
+  </form>
+</div>
+
+{% if data %}
+{% set s = data.summary %}
+{% if rep %}<div class="flash">Draft saved {{ rep.generated_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ rep.generated_by }}. The preview below is recalculated from live data; finalize to freeze it.</div>{% endif %}
+{% for w in s.warnings %}<div class="flash {{ 'error' if 'SHORT' in w else 'warn' }}">{{ w }}</div>{% endfor %}
+{% if data.conversion_error %}<div class="flash error">{{ data.conversion_error }}</div>{% endif %}
+
+<div class="grid">
+<div class="card">
+  <h2 style="margin-top:0">Included in this report</h2>
+  <div class="grid tight">
+    <div class="stat"><div class="label">USD · direct</div><div class="value">{{ s.usd_count }}</div><div class="sub">${{ '{:,.2f}'.format(s.usd_total|float) }} total</div></div>
+    <div class="stat"><div class="label">PHP · via Mel's Wise</div><div class="value">{{ s.php_count }}</div><div class="sub">PHP {{ '{:,.2f}'.format(s.php_total|float) }} total</div></div>
+    <div class="stat"><div class="label">USD to send for PHP</div><div class="value">{% if data.conversion %}${{ '{:,.2f}'.format(data.conversion.final_usd|float) }}{% else %}—{% endif %}</div><div class="sub">{% if data.conversion %}{{ 'reconciled' if data.conversion.reconciled else 'SHORT' }}{% else %}enter the Wise quote{% endif %}</div></div>
+  </div>
+  {% if data.excluded %}
+  <h3>Not in the email ({{ data.excluded|length }})</h3>
+  <table><tr><th>Contractor</th><th>Why</th><th></th></tr>
+  {% for l in data.excluded %}<tr><td>{{ l.name }}</td><td class="muted">{{ l.exclusion_reason }}</td><td class="right"><a class="btn small ghost" href="/admin/employees/{{ l.employee_id }}/settings#payment">Payment profile</a></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+<div class="card" id="wise">
+  <h2 style="margin-top:0">Wise conversion (admin only)</h2>
+  <p class="muted">Enter the exact figures from the current Wise quote. Nothing is fetched online. Converted USD = PHP ÷ rate; a USD fee is added after conversion, a PHP fee before; the final amount is rounded <em>up</em> to the cent.</p>
+  <form method="post" action="/admin/payroll/payment-report" class="stack" id="report-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="start" value="{{ sel[0] }}"><input type="hidden" name="end" value="{{ sel[1] }}">
+    <label>Total PHP payroll amount (automatic)</label><input type="text" value="PHP {{ '{:,.2f}'.format(s.php_total|float) }}" readonly>
+    <div class="row">
+      <div><label>Wise exchange rate (PHP per 1 USD)</label><input type="text" name="wise_rate" value="{{ wise.wise_rate }}" placeholder="62.4804" inputmode="decimal"></div>
+      <div><label>Wise rate date &amp; time</label><input type="text" name="wise_rate_at" value="{{ wise.wise_rate_at }}" placeholder="auto-stamped when blank"></div>
+    </div>
+    <div class="row">
+      <div><label>Wise fee amount</label><input type="text" name="wise_fee" value="{{ wise.wise_fee }}" placeholder="20.22" inputmode="decimal"></div>
+      <div><label>Wise fee currency</label><select name="wise_fee_currency"><option value="USD" {{ 'selected' if wise.wise_fee_currency != 'PHP' }}>USD</option><option value="PHP" {{ 'selected' if wise.wise_fee_currency == 'PHP' }}>PHP</option></select></div>
+    </div>
+    {% if data.conversion %}{% set c = data.conversion %}
+    <table class="paid-table" style="max-width:none">
+      <tr><td>Converted USD before fee</td><td class="num">${{ '{:,.2f}'.format(c.converted_before_fee|float) }}</td></tr>
+      <tr><td>Wise fee</td><td class="num">{{ c.fee_currency }} {{ '{:,.2f}'.format(c.fee|float) }}</td></tr>
+      <tr class="total"><td>Final USD amount to send (calculated)</td><td class="num">${{ '{:,.2f}'.format(c.calculated_usd|float) }}</td></tr>
+      {% if c.override %}<tr class="total"><td>Admin override in effect</td><td class="num">${{ '{:,.2f}'.format(c.final_usd|float) }}</td></tr>{% endif %}
+      <tr><td>Reconciliation: PHP available after fee ≥ PHP required</td><td class="num">{% if c.reconciled %}<span class="pill ok">OK · PHP {{ '{:,.2f}'.format(c.php_available_after_fee|float) }} ≥ PHP {{ '{:,.2f}'.format(c.php_total|float) }}</span>{% else %}<span class="pill bad">SHORT by PHP {{ '{:,.2f}'.format(c.shortfall_php|float) }}</span>{% endif %}</td></tr>
+    </table>
+    {% endif %}
+    <details {{ 'open' if wise.usd_override }}><summary class="muted">Optional admin override of the final USD amount to send</summary>
+      <div class="row">
+        <div><label>Override final USD amount</label><input type="text" name="usd_override" value="{{ wise.usd_override }}" placeholder="leave blank to use the calculated amount" inputmode="decimal"></div>
+        <div><label>Reason (required when overriding)</label><input type="text" name="override_reason" value="{{ wise.override_reason }}"></div>
+      </div>
+    </details>
+    <div class="form-actions">
+      <button class="btn" type="submit" name="action" value="preview">Preview payment report</button>
+      <button class="btn ghost" type="submit" name="action" value="save_draft">Save draft</button>
+      <button class="btn ghost" type="submit" name="action" value="download">Download report (HTML / print to PDF)</button>
+      <button class="btn ok" type="submit" name="action" value="finalize" onclick="return confirm('Finalize this payment report? A permanent snapshot will be saved. Nobody is marked as paid until you do that manually.')">Finalize report</button>
+    </div>
+  </form>
+</div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Contractor lines (from the payroll engine)</h2>
+  <div class="table-wrap"><table>
+    <tr><th>Contractor</th><th>Section</th><th>Rate</th><th class="num">Paid hours</th><th class="num">Final amount</th><th>Deductions</th></tr>
+    {% for l in data.usd + data.php %}
+    <tr><td>{{ l.name }}<div class="muted">{{ l.role }}</div></td><td>{{ 'USD · direct' if l.section == 'usd_direct' else "PHP · Mel's Wise" }}</td>
+        <td class="nowrap">{{ l.rate_label }}</td><td class="num">{{ l.paid_hours if l.paid_hours is not none else '—' }}</td>
+        <td class="num"><strong>{{ l.currency }} {{ '{:,.2f}'.format(l.amount|float) }}</strong></td><td class="muted">{{ l.deduction_note or '—' }}</td></tr>
+    {% else %}<tr><td colspan="6" class="muted">No contractors are set up for this report yet. Fill in each employee's Payment profile (Employees → Settings → Payment profile).</td></tr>{% endfor %}
+  </table></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Email-ready preview</h2>
+  <div class="form-actions" style="margin:0 0 10px">
+    <button class="btn" type="button" onclick="copyReport()">Copy email-ready report</button>
+    <span class="muted" id="copy-note"></span>
+  </div>
+  <textarea id="report-text" readonly style="width:100%;min-height:520px;font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.45;white-space:pre;overflow:auto">{{ data.text }}</textarea>
+  <div id="report-html" hidden>{{ data.html|safe }}</div>
+  <details style="margin-top:10px"><summary class="muted">Formatted view (as it will look in an email)</summary>
+    <div class="email-preview">{{ data.html|safe }}</div></details>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+function copyReport(){
+  var t=document.getElementById('report-text'), h=document.getElementById('report-html'), note=document.getElementById('copy-note');
+  var text=t.value, html=h?h.innerHTML:'';
+  function done(){note.textContent='Copied to clipboard.';setTimeout(function(){note.textContent='';},3000);}
+  // Put both plain text and HTML on the clipboard. The HTML uses <br> line breaks inside one block, so email
+  // editors (Gmail, Outlook) do not add paragraph spacing between lines. Works on http:// LAN pages too.
+  var ok=false;
+  function onCopy(e){e.clipboardData.setData('text/plain',text);if(html){e.clipboardData.setData('text/html',html);}e.preventDefault();ok=true;}
+  document.addEventListener('copy',onCopy);
+  try{document.execCommand('copy');}catch(err){}
+  document.removeEventListener('copy',onCopy);
+  if(ok){done();return;}
+  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(text).then(done);}
+  else{t.select();document.execCommand('copy');done();}}
+</script>
+{% endblock %}

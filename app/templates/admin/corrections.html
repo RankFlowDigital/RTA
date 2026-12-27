@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Corrections · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Correction requests</h1>
+<div class="card">
+  <details {% if editing %}open{% endif %} id="create"><summary>{% if editing %}Edit correction #{{ editing.id }} ({{ names.get(editing.user_id, '?') }}, {{ editing.work_date }}){% else %}Create a correction on behalf of an employee{% endif %}</summary>
+  <form method="post" action="/admin/corrections/create" class="stack" style="margin-top:8px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if editing %}<input type="hidden" name="edit_of" value="{{ editing.id }}">
+    <p class="muted">Saving creates a new correction for the same event. When approved it replaces the earlier approved correction for that event: the earlier one is marked <em>superseded</em> and the audit log records old → new, who changed it and when. Nothing is deleted. Admins can edit any work date, however old.</p>{% endif %}
+    <div class="row">
+      <div><label>Employee</label><select name="employee_id">{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if (editing and editing.user_id == e.id) or (not editing and e.id == employee_id) }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+      <div><label>Date</label><input type="date" name="work_date" value="{{ editing.work_date if editing else today }}" required></div>
+      <div><label>Type</label><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}" {{ 'selected' if editing and editing.kind == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Time (employee tz)</label><input type="time" name="proposed_time" value="{{ editing.proposed_local.strftime('%H:%M') if editing else '' }}" required></div>
+    </div>
+    <div class="row">
+      <div><label>Cause (optional)</label><select name="outage_kind"><option value="">— not an outage —</option>{% for k, v in outage_kinds.items() %}<option value="{{ k }}" {{ 'selected' if editing and editing.outage_kind == k }}>{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Reason</label><input type="text" name="reason" required {% if editing %}placeholder="Why this correction is being changed"{% endif %}></div>
+    </div>
+    <p class="muted">Employees can submit corrections until 11:59 PM on the second business day after the work date (their workweek and timezone). Admins are not limited by that deadline. If the date is inside a payroll period that is already finalized, the finalized snapshot is not changed; the payroll page shows the difference under “Changed after finalization”.</p>
+    <label><input type="checkbox" name="approve_now" value="1" checked> Approve and apply immediately</label>
+    <div class="form-actions"><button class="btn ok" type="submit">{{ 'Save edit' if editing else 'Create' }}</button>{% if editing %} <a class="btn ghost" href="/admin/corrections">Cancel</a>{% endif %}</div>
+  </form></details>
+</div>
+
+<div class="card">
+  <form method="get" class="row" action="/admin/corrections">
+    <div><label class="muted">Employee</label><select name="employee_id"><option value="0">All Employees</option>{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if e.id == employee_id }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="muted">Status</label><select name="status">{% for k, v in status_filters.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="auto"><button class="btn" type="submit">Filter</button></div>
+  </form>
+  <p class="muted" style="margin:6px 0 0">{{ total }} request{{ '' if total == 1 else 's' }} · awaiting approval first, then processed · newest submitted first in each group{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</p>
+</div>
+
+<div class="table-wrap"><table>
+<tr><th>#</th><th>Employee</th><th>Date</th><th>Type</th><th>Proposed</th><th>Reason</th><th>Status</th><th>Decision</th></tr>
+{% for r in requests %}
+<tr>
+  <td>{{ r.id }}</td><td>{{ names.get(r.user_id, '?') }}</td><td>{{ r.work_date }}</td><td>{{ kinds.get(r.kind, r.kind) }}</td>
+  <td style="max-width:300px;white-space:normal">{{ r.proposed_local.strftime('%H:%M') }}{% set pv = previews[r.id] if previews and r.id in previews else none %}{% if pv %}
+    <div class="muted">now: {{ pv.current }}</div>
+    {% if pv.blocked %}<div><span class="pill bad">cannot apply</span> <span class="muted">{{ pv.blocked }}</span></div>{% endif %}
+    {% for w in pv.warnings %}<div><span class="pill warn">check</span> <span class="muted">{{ w }}</span></div>{% endfor %}{% endif %}</td><td>{{ r.reason }}{% if r.outage_kind %}<div><span class="pill info">{{ outage_kinds.get(r.outage_kind, r.outage_kind) }}</span> {% if r.outage_id %}<span class="pill ok">server-recorded outage #{{ r.outage_id }}</span>{% elif r.outage_source == 'admin_verified' %}<span class="pill ok">employee-reported · verified by admin</span>{% elif r.outage_source == 'employee_reported' %}<span class="pill warn">employee-reported outage</span>{% endif %}</div>{% endif %}<div class="muted">submitted {{ r.created_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ names.get(r.created_by_id, '?') }}</div></td>
+  <td><span class="pill {{ 'ok' if r.status == 'approved' else ('bad' if r.status == 'rejected' else ('' if r.status == 'superseded' else 'warn')) }}">{{ r.status }}</span>{% if expired and r.id in expired %}<div><span class="pill" title="{{ locked_message }}">past employee deadline</span></div>{% endif %}{% if r.admin_note %}<div class="muted">{{ r.admin_note }}</div>{% endif %}</td>
+  <td>{% if r.status == 'pending' %}
+    <form method="post" action="/admin/corrections/{{ r.id }}/approve" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="text" name="note" placeholder="Note (optional)"><button class="btn small ok" type="submit" style="margin-top:4px" {% if previews and r.id in previews and previews[r.id].blocked %}disabled title="This change would make the record invalid"{% endif %}>Approve & apply</button></form>
+    <form method="post" action="/admin/corrections/{{ r.id }}/reject" class="stack" style="margin-top:6px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="text" name="note" placeholder="Reason for rejection"><button class="btn small bad" type="submit" style="margin-top:4px">Reject</button></form>
+    {% else %}<span class="muted">reviewed {{ r.reviewed_at.strftime('%Y-%m-%d %H:%M') if r.reviewed_at }} UTC</span>
+    {% if r.status in ('approved', 'rejected') %}<div style="margin-top:4px"><a class="btn small ghost" href="/admin/corrections?edit={{ r.id }}{% if employee_id %}&employee_id={{ employee_id }}{% endif %}#create">Edit</a></div>{% endif %}{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="8" class="muted">No correction requests{% if employee_id or status %} match this filter{% endif %}.</td></tr>{% endfor %}
+</table></div>
+{% if pages > 1 %}
+<div class="form-actions" style="margin-top:10px">
+  {% if page > 1 %}<a class="btn small ghost" href="{{ page_url(page - 1) }}">← Newer</a>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn small ghost" href="{{ page_url(page + 1) }}">Older →</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

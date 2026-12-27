@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Payment report {{ rep.period_start }} → {{ rep.period_end }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Payment report {{ rep.period_start }} → {{ rep.period_end }} <span class="pill ok">finalized snapshot</span>{% if rep.paid_at %} <span class="pill ok">paid</span>{% endif %}</h1>
+<p class="lede">Finalized by {{ rep.finalized_by }} on {{ rep.finalized_at.strftime('%Y-%m-%d %H:%M') }} UTC. This snapshot never changes (names, figures and wording are exactly as finalized; Copy uses the current line spacing).{% if rep.paid_at %} Marked paid by {{ rep.paid_by }} on {{ rep.paid_at.strftime('%Y-%m-%d %H:%M') }} UTC.{% endif %}</p>
+<div class="form-actions" style="margin:0 0 14px">
+  <button class="btn" type="button" onclick="copyReport()">Copy email-ready report</button> <span class="muted" id="copy-note"></span>
+  <a class="btn ghost" href="/admin/payroll/payment-reports/{{ rep.id }}/download">Download report (HTML / print to PDF)</a>
+  <a class="btn ghost" href="/admin/payroll/payment-reports">All payment reports</a>
+  {% if not rep.paid_at %}
+  <form method="post" action="/admin/payroll/payment-reports/{{ rep.id }}/paid" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn ok" type="submit" onclick="return confirm('Mark every contractor in this report as paid?')">Mark whole report as paid</button></form>
+  {% endif %}
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Contractors in this snapshot</h2>
+  <div class="table-wrap"><table>
+    <tr><th>Contractor</th><th>Section</th><th class="num">Paid hours</th><th class="num">Final amount</th><th>Paid</th></tr>
+    {% for l in rep_lines if l.section != 'excluded' %}
+    <tr><td>{{ l.name }}<div class="muted">{{ l.role }} · {{ l.rate_label }}</div>{% if l.deduction_note %}<div class="muted">{{ l.deduction_note }}</div>{% endif %}</td>
+        <td>{{ 'USD · direct' if l.section == 'usd_direct' else "PHP · Mel's Wise" }}</td>
+        <td class="num">{{ l.paid_hours if l.paid_hours is not none else '—' }}</td>
+        <td class="num"><strong>{{ l.currency }} {{ '{:,.2f}'.format(l.amount|float) }}</strong></td>
+        <td class="nowrap">{% if l.paid_at %}<span class="pill ok">paid {{ l.paid_at }}</span><div class="muted">{{ l.paid_by }}</div>{% else %}
+          <form method="post" action="/admin/payroll/payment-reports/{{ rep.id }}/paid" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="employee_id" value="{{ l.employee_id }}"><button class="btn small ghost" type="submit">Mark paid</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table></div>
+</div>
+
+<div class="grid">
+<div class="card">
+  <h2 style="margin-top:0">Wise conversion used</h2>
+  {% if rep_wise.result %}{% set c = rep_wise.result %}
+  <table class="paid-table" style="max-width:none">
+    <tr><td>Total PHP payroll</td><td class="num">PHP {{ '{:,.2f}'.format(c.php_total|float) }}</td></tr>
+    <tr><td>Wise rate</td><td class="num">1 USD = PHP {{ c.rate }} {% if c.rate_at %}<span class="muted">({{ c.rate_at }})</span>{% endif %}</td></tr>
+    <tr><td>Converted USD before fee</td><td class="num">${{ '{:,.2f}'.format(c.converted_before_fee|float) }}</td></tr>
+    <tr><td>Wise fee</td><td class="num">{{ c.fee_currency }} {{ '{:,.2f}'.format(c.fee|float) }}</td></tr>
+    <tr class="total"><td>Final USD amount sent{% if c.override %} (admin override: {{ c.override_reason }}){% endif %}</td><td class="num">${{ '{:,.2f}'.format(c.final_usd|float) }}</td></tr>
+    <tr><td>Reconciliation</td><td class="num">{% if c.reconciled %}<span class="pill ok">OK</span>{% else %}<span class="pill bad">SHORT by PHP {{ '{:,.2f}'.format(c.shortfall_php|float) }}</span>{% endif %}</td></tr>
+  </table>
+  {% endif %}
+  {% if rep_summary.warnings %}<h3>Warnings recorded at finalization</h3><ul class="muted">{% for w in rep_summary.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Email-ready report</h2>
+  <textarea id="report-text" readonly style="width:100%;min-height:560px;font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.45;white-space:pre;overflow:auto">{{ clip.text }}</textarea>
+  <div id="report-html" hidden>{{ clip.html|safe }}</div>
+  <details style="margin-top:10px"><summary class="muted">Formatted view</summary><div class="email-preview">{{ clip.html|safe }}</div></details>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function copyReport(){
+  var t=document.getElementById('report-text'), h=document.getElementById('report-html'), note=document.getElementById('copy-note');
+  var text=t.value, html=h?h.innerHTML:'';
+  function done(){note.textContent='Copied to clipboard.';setTimeout(function(){note.textContent='';},3000);}
+  // Put both plain text and HTML on the clipboard. The HTML uses <br> line breaks inside one block, so email
+  // editors (Gmail, Outlook) do not add paragraph spacing between lines. Works on http:// LAN pages too.
+  var ok=false;
+  function onCopy(e){e.clipboardData.setData('text/plain',text);if(html){e.clipboardData.setData('text/html',html);}e.preventDefault();ok=true;}
+  document.addEventListener('copy',onCopy);
+  try{document.execCommand('copy');}catch(err){}
+  document.removeEventListener('copy',onCopy);
+  if(ok){done();return;}
+  if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(text).then(done);}
+  else{t.select();document.execCommand('copy');done();}}
+</script>
+{% endblock %}

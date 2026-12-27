@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Payment reports · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Previous payment reports <span class="pill info">admin only</span></h1>
+<p class="lede">Finalized reports are permanent snapshots: later changes to profiles, rates, attendance or Wise settings never alter them.</p>
+<div class="card">
+  <div class="form-actions" style="margin:0 0 12px"><a class="btn" href="/admin/payroll/payment-report">Generate payment report</a></div>
+  <div class="table-wrap"><table>
+    <tr><th>Period</th><th>Status</th><th class="num">USD direct</th><th class="num">PHP total</th><th class="num">USD to send (PHP)</th><th>Generated</th><th>Paid</th><th></th></tr>
+    {% for r in reports %}{% set s = summaries[r.id] %}
+    <tr><td class="nowrap">{{ r.period_start }} → {{ r.period_end }}</td>
+        <td>{% if r.status == 'finalized' %}<span class="pill ok">finalized</span>{% else %}<span class="pill warn">draft</span>{% endif %}</td>
+        <td class="num">{{ s.usd_count }} · ${{ '{:,.2f}'.format(s.usd_total|float) }}</td>
+        <td class="num">{{ s.php_count }} · PHP {{ '{:,.2f}'.format(s.php_total|float) }}</td>
+        <td class="num">{% if s.final_usd_to_send %}${{ '{:,.2f}'.format(s.final_usd_to_send|float) }}{% else %}—{% endif %}</td>
+        <td class="nowrap">{{ r.generated_at.strftime('%Y-%m-%d %H:%M') }} UTC<div class="muted">{{ r.finalized_by or r.generated_by }}</div></td>
+        <td>{% if r.paid_at %}<span class="pill ok">paid {{ r.paid_at.strftime('%Y-%m-%d') }}</span>{% elif r.status == 'finalized' %}<span class="pill">unpaid</span>{% else %}—{% endif %}</td>
+        <td class="right">{% if r.status == 'finalized' %}<a class="btn small ghost" href="/admin/payroll/payment-reports/{{ r.id }}">View</a>{% else %}<a class="btn small ghost" href="/admin/payroll/payment-report?start={{ r.period_start }}&end={{ r.period_end }}">Continue draft</a>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">No payment reports yet.</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endblock %}

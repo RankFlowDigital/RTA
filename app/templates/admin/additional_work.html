@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Log additional work · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Log additional work</h1>
+<p class="lede">Admin only. Records work on an employee's behalf using the normal attendance record and the normal payroll calculation. Pick one day, a date range or a payroll cutoff, then tick only the dates that were actually worked. You review every entry before anything is saved. Dates that already have a record are never replaced.</p>
+
+<div class="card">
+  <form method="get" action="/admin/attendance/additional" class="row">
+    <div><label class="muted">Employee</label><select name="employee_id" required><option value="">— choose —</option>{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if e.id == employee_id }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="muted">From (or the single day)</label><input type="date" name="start" value="{{ start }}"></div>
+    <div><label class="muted">To (optional)</label><input type="date" name="end" value="{{ end }}"></div>
+    {% if periods %}<div><label class="muted">…or a payroll cutoff</label><select name="period"><option value="">—</option>{% for s, e in periods|reverse %}<option value="{{ s }}|{{ e }}" {{ 'selected' if period == s ~ '|' ~ e }}>{{ s }} → {{ e }}</option>{% endfor %}</select></div>{% endif %}
+    <div class="auto"><button class="btn" type="submit">Show dates</button></div>
+  </form>
+</div>
+
+{% if emp %}
+<form method="post" action="/admin/attendance/additional" id="aw">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="employee_id" value="{{ emp.id }}">
+<input type="hidden" name="start" value="{{ start }}"><input type="hidden" name="end" value="{{ end }}">
+<input type="hidden" name="action" id="aw-action" value="review">
+<div class="card">
+  <h2 style="margin-top:0">{{ emp.full_name }} · {{ start }}{% if end != start %} → {{ end }}{% endif %}</h2>
+  <p class="muted">Nothing is ticked for you. Tick each date that was worked. Dates with an existing record or in the future cannot be ticked.
+    <button type="button" class="btn small ghost" onclick="awPick(true)">Tick scheduled workdays without a record</button>
+    <button type="button" class="btn small ghost" onclick="awPick(false)">Clear all</button></p>
+  <div class="table-wrap"><table>
+  <tr><th></th><th>Date</th><th>Schedule</th><th>Existing</th></tr>
+  {% for d in days %}
+  {% set blocked = d.has_record or d.future %}
+  <tr>
+    <td><input type="checkbox" name="dates" value="{{ d.date }}" data-workday="{{ 1 if d.workday and not d.exception else 0 }}" {{ 'disabled' if blocked }} {{ 'checked' if selected and d.date|string in selected and not blocked }}></td>
+    <td class="nowrap">{{ d.date }} <span class="muted">{{ d.date.strftime('%a') }}</span></td>
+    <td>{% if d.workday %}{{ d.shift }}{% else %}<span class="pill">day off</span>{% endif %}{% if d.exception %} <span class="pill info">{{ d.exception }}</span>{% endif %}</td>
+    <td>{% if d.has_record %}<span class="pill ok">record {{ d.record }}</span> <span class="muted">kept as is</span>{% elif d.future %}<span class="muted">future</span>{% elif d.absent %}<span class="pill bad">absent</span>{% else %}<span class="muted">no record</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </table></div>
+  <div class="row" style="margin-top:10px">
+    <div><label>Clock in</label><input type="time" name="clock_in" value="{{ vals.clock_in if vals else default_in }}" required></div>
+    <div><label>Clock out</label><input type="time" name="clock_out" value="{{ vals.clock_out if vals else default_out }}" required></div>
+    <div><label>Break start (optional)</label><input type="time" name="break_start" value="{{ vals.break_start if vals else '' }}"></div>
+    <div><label>Break end (optional)</label><input type="time" name="break_end" value="{{ vals.break_end if vals else '' }}"></div>
+  </div>
+  <label>Reason (required, saved in the audit log)</label><input type="text" name="reason" value="{{ vals.reason if vals else '' }}" required>
+  <p class="muted">Times are in the employee's timezone and apply to every ticked date. Up to {{ max_dates }} dates at a time.</p>
+  <div class="form-actions"><button class="btn" type="submit" onclick="document.getElementById('aw-action').value='review'">Review entries</button></div>
+</div>
+
+{% if entries is defined and entries %}
+<div class="card" id="review">
+  <h2 style="margin-top:0">Review before saving</h2>
+  <p><strong>{{ ok_count }}</strong> date(s) will be added · worked {{ ok_work|hm }} · payable per payroll {{ ok_payable|hm }}{% if ok_overtime %} · overtime {{ ok_overtime|hm }}{% endif %}{% if ok_count < entries|length %} · <strong>{{ entries|length - ok_count }}</strong> conflicting date(s) will be skipped{% endif %}</p>
+  <div class="table-wrap"><table>
+  <tr><th>Date</th><th>In</th><th>Out</th><th>Break</th><th class="num">Worked</th><th class="num">Payable</th><th class="num">OT</th><th class="num">Day pay</th><th>Result</th></tr>
+  {% for x in entries %}
+  <tr>
+    <td class="nowrap">{{ x.date }} <span class="muted">{{ x.day_label }}</span></td>
+    <td>{{ x.clock_in }}</td><td>{{ x.clock_out }}</td><td>{{ x.break_text or '—' }}</td>
+    <td class="num">{{ x.work_minutes|hm }}</td><td class="num">{{ x.payable_minutes|hm }}</td><td class="num">{{ x.overtime_minutes|hm if x.overtime_minutes else '' }}</td>
+    <td class="num">{% if x.currency %}{{ x.currency }} {{ x.net_pay }}{% endif %}</td>
+    <td style="white-space:normal;max-width:360px">{% if x.ok %}<span class="pill ok">will be added</span>{% else %}<span class="pill bad">skipped</span> <span class="muted">{{ x.conflict }}</span>{% endif %}
+      {% for f in x.flags %}<div><span class="pill warn">check</span> <span class="muted">{{ f }}</span></div>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+  </table></div>
+  {% if ok_count %}
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="reviewed" value="{{ reviewed }}">
+  <div class="form-actions"><button class="btn ok" type="button" onclick="document.getElementById('aw-action').value='save';this.disabled=true;this.textContent='Saving…';this.form.submit();">Save {{ ok_count }} entr{{ 'y' if ok_count == 1 else 'ies' }}</button>
+    <span class="muted">Saves exactly the rows marked “will be added”. If you change a tick or a time above, press “Review entries” again.</span></div>
+  {% else %}<p class="muted">Nothing to save: every selected date conflicts with an existing record.</p>{% endif %}
+</div>
+{% endif %}
+</form>
+<script>
+function awPick(on){document.querySelectorAll('#aw input[name=dates]').forEach(function(c){if(c.disabled)return;c.checked=on&&c.dataset.workday==='1';});}
+</script>
+{% endif %}
+{% endblock %}

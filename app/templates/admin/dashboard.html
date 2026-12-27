@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Admin dashboard · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Admin dashboard <span class="muted" style="font-size:13px;font-weight:500">live · refreshes every 30 s · last update <span id="live-updated">just now</span></span></h1>
+{% for o, det in outages %}
+<div class="flash warn" style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+  <div style="flex:1 1 420px">
+    <strong>Power outage / unexpected shutdown recovered.</strong> The server was offline from
+    <strong>{{ o.started_at_utc.strftime('%Y-%m-%d %H:%M') }}</strong> to <strong>{{ o.ended_at_utc.strftime('%Y-%m-%d %H:%M') }}</strong> UTC ({{ det.minutes }} min).
+    All attendance records were preserved; timers continue from each original clock-in and every pay rule applies as normal.
+    {% if det.affected %}<div style="margin-top:6px">Clocked in when power was lost ({{ det.affected|length }}):
+      {% for a in det.affected %}{{ a.employee }} ({{ 'on break' if a.status == 'on_break' else 'working' }}, in {{ a.clock_in[-5:] }}{{ ', still open' if a.still_open }}){{ ', ' if not loop.last }}{% endfor %}.</div>{% endif %}
+    <div class="muted" style="margin-top:6px">Employees who could not clock in or out during the outage should use a correction request; absence checks for shifts that overlapped the outage are held for your review below.</div>
+  </div>
+  <form method="post" action="/admin/settings/outage/{{ o.id }}/ack" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn small ghost" type="submit">Reviewed, dismiss</button></form>
+</div>
+{% endfor %}
+{% if outage_review %}
+<div class="flash warn"><strong>Needs review (server was offline during their shift, not marked absent):</strong>
+  {% for e, d in outage_review %}<a href="/admin/attendance?employee_id={{ e.id }}">{{ e.full_name }}</a>{{ ', ' if not loop.last }}{% endfor %}
+  — open Attendance to add a record, set an exception, or mark absent.</div>
+{% endif %}
+{% if not anchor %}<div class="flash warn">Payroll Friday is not set yet. <a href="/admin/settings">Set it in System settings</a> to enable payroll periods.</div>{% endif %}
+<div class="grid lists">
+  <div class="stat wide"><div class="label">Working now <span class="hint">· clock-in</span></div><div class="value" id="live-working-count">{{ working_rows|length }}</div>
+    <div class="sub"><ol class="who" id="live-working-list">{% for e, d in working_rows %}<li><span title="{{ e.full_name }}">{{ e.full_name }}</span><time>{{ d.clock_in.strftime('%H:%M') }}</time></li>{% else %}<li class="none">—</li>{% endfor %}</ol></div></div>
+  <div class="stat wide"><div class="label">On break <span class="hint">· break start</span></div><div class="value" id="live-break-count">{{ on_break_rows|length }}</div>
+    <div class="sub"><ol class="who" id="live-break-list">{% for e, d in on_break_rows %}<li><span title="{{ e.full_name }}">{{ e.full_name }}</span><time>{{ (d.open_break_started or d.clock_in).strftime('%H:%M') }}</time></li>{% else %}<li class="none">—</li>{% endfor %}</ol></div></div>
+  <div class="stat wide"><div class="label">Late today <span class="hint">· minutes late</span></div><div class="value" id="live-late-count">{{ late|length }}</div>
+    <div class="sub"><ol class="who" id="live-late-list">{% for e, d in late %}<li><span title="{{ e.full_name }}">{{ e.full_name }}</span><time>{{ d.late_minutes }} min</time></li>{% else %}<li class="none">—</li>{% endfor %}</ol></div></div>
+  <div class="stat wide"><div class="label">Absent today</div><div class="value" id="live-absent-count">{{ absent_rows|length }}</div>
+    <div class="sub"><ol class="who" id="live-absent-list">{% for e, d in absent_rows %}<li><span title="{{ e.full_name }}">{{ e.full_name }}</span><time>{{ d.scheduled_start.strftime('%H:%M') if d.scheduled_start else '' }}</time></li>{% else %}<li class="none">— (marked after shift end)</li>{% endfor %}</ol></div></div>
+  <div class="stat wide"><div class="label">Total late minutes today <span class="hint">· per employee</span></div><div class="value" id="live-late-min">{{ total_late }}</div>
+    <div class="sub"><ol class="who" id="live-late-min-list">{% for e, d in late %}<li><span title="{{ e.full_name }}">{{ e.full_name }}</span><time>{{ d.late_minutes }} min</time></li>{% else %}<li class="none">—</li>{% endfor %}</ol></div></div>
+</div>
+<div class="grid tight">
+  <div class="stat"><div class="label">Unpaid break minutes today</div><div class="value" id="live-unpaid-min">{{ total_unpaid }}</div></div>
+  <div class="stat"><div class="label">Pending corrections</div><div class="value">{{ pending|length }}</div><div class="sub"><a href="/admin/corrections">Review</a></div></div>
+  <div class="stat"><div class="label">Accounts awaiting approval</div><div class="value">{{ pending_accounts|length }}</div><div class="sub">{% if pending_accounts %}<a href="/admin/employees">Review</a>{% else %}—{% endif %}</div></div>
+  <div class="stat"><div class="label">Active employees</div><div class="value">{{ employee_count }}</div></div>
+</div>
+
+{% if summary %}
+<div class="card">
+  <h2 style="margin-top:0">Current pay period: {{ period[0] }} → {{ period[1] }} (Sat–Fri)</h2>
+  <div class="grid tight">
+    <div class="stat"><div class="label">Net pay so far</div><div class="value" id="live-net">{% for cur, amt in summary.net_by_cur.items() %}{{ currencies.get(cur, '') }}{{ '{:,.2f}'.format(amt) }} <span class="sub">{{ cur }}</span>{{ '<br>'|safe if not loop.last }}{% else %}0.00{% endfor %}</div>
+      <div class="sub">Live: for employees still clocked in, paid minutes worked so far inside the shift × their minute rate (30-min paid break included; the 60 unpaid break minutes of a 9-hour shift are already outside the 8 paid hours; no overtime; late minutes reduce it). Finished days use the payroll value.</div></div>
+    <div class="stat"><div class="label">Days worked</div><div class="value">{{ summary.days }}</div></div>
+    <div class="stat"><div class="label">Absences</div><div class="value">{{ summary.absences }}</div></div>
+    <div class="stat"><div class="label">Late minutes</div><div class="value">{{ summary.late }}</div></div>
+  </div>
+  <p style="margin:14px 0 0;display:flex;gap:10px;align-items:center"><a class="btn" href="/admin/payroll?start={{ period[0] }}&end={{ period[1] }}">Open payroll report</a>
+  {% if summary.report and summary.report.finalized %}<span class="pill ok">finalized</span>{% endif %}</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0">Employees today</h2>
+  <div class="table-wrap"><table>
+  <tr><th>Employee</th><th>Status</th><th>Shift</th><th>In</th><th>Out</th><th class="num">Net work</th><th class="num">Late</th><th class="num">Break</th><th class="num">Unpaid</th><th class="num">Over</th></tr>
+  {% for e, d in rows %}
+  <tr><td><a href="/admin/attendance?employee_id={{ e.id }}">{{ e.full_name }}</a><div class="muted">{{ d.tz }}</div></td>
+      <td><span class="pill {{ 'ok' if d.status=='working' else ('warn' if d.status=='on_break' else ('bad' if d.absent else '')) }}">{{ d.status_label }}</span>
+        {% if d.can_reopen %}<details class="reopen"><summary class="muted">Reopen shift</summary>
+          <form method="post" action="/admin/attendance/session/{{ d.session.id }}/reopen" class="stack">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="muted">Admin override: sets {{ e.full_name }} back to Clocked in / Working on the same shift (clock-out {{ d.clock_out.strftime('%H:%M') }} is cleared and logged).</div>
+            <label>Reason (required)</label><input type="text" name="reason" required placeholder="e.g. accidental clock-out">
+            <button class="btn small ok" type="submit" style="margin-top:6px" onclick="return confirm('Reopen this shift? The clock-out will be cleared and the override logged.')">Reopen shift</button>
+          </form></details>{% endif %}</td>
+      <td class="nowrap">{% if d.is_workday and d.scheduled_start %}{{ d.scheduled_start.strftime('%H:%M') }}–{{ d.scheduled_end.strftime('%H:%M') }}{% else %}Day off{% endif %}</td>
+      <td class="nowrap">{{ d.clock_in.strftime('%H:%M') if d.clock_in else '' }}{% if d.early_clockin_minutes %} <span class="muted" title="Early clock-in: not paid, paid time starts at shift start">(early {{ d.early_clockin_minutes }}m)</span>{% endif %}</td><td>{{ d.clock_out.strftime('%H:%M') if d.clock_out else '' }}</td>
+      <td class="num">{{ d.display_work_minutes|hm if d.session else '' }}</td><td class="num">{{ d.late_minutes or '' }}</td>
+      <td class="num">{{ d.breaks.total or '' }}</td><td class="num">{{ d.breaks.unpaid or '' }}</td><td class="num">{{ d.breaks.over or '' }}</td></tr>
+  {% else %}<tr><td colspan="10" class="muted">No active employees yet. <a href="/admin/employees">Add one</a>.</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  function fmtMoney(s) { var n = Number(s); return isNaN(n) ? s : n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function set(id, v) { var e = document.getElementById(id); if (e) e.textContent = v; }
+  var lastAt = Date.now();
+  function refresh() {
+    fetch('/api/admin/live', {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+      .then(function (r) { if (r.status === 401 || r.status === 403) { location.reload(); } return r.json(); })
+      .then(function (d) {
+        if (!d || !d.employees) return;
+        set('live-working-count', d.working.length);
+        var list = document.getElementById('live-working-list');
+        if (list) {
+          list.innerHTML = d.working.length
+            ? d.working.map(function (w) { return '<li><span title="' + esc(w.employee) + '">' + esc(w.employee) + '</span><time>' + esc((w.clock_in || '').slice(0, 5)) + '</time></li>'; }).join('')
+            : '<li class="none">—</li>';
+        }
+        function fill(id, items, timeOf, empty) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          el.innerHTML = items.length
+            ? items.map(function (w) { return '<li><span title="' + esc(w.employee) + '">' + esc(w.employee) + '</span><time>' + esc(timeOf(w)) + '</time></li>'; }).join('')
+            : '<li class="none">' + esc(empty || '—') + '</li>';
+        }
+        if (d.on_break_list) fill('live-break-list', d.on_break_list, function (w) { return (w.break_started || '').slice(0, 5); });
+        if (d.late_list) { fill('live-late-list', d.late_list, function (w) { return w.late_minutes + ' min'; });
+                           fill('live-late-min-list', d.late_list, function (w) { return w.late_minutes + ' min'; }); }
+        if (d.absent_list) { fill('live-absent-list', d.absent_list, function () { return ''; }, '— (marked after shift end)'); set('live-absent-count', d.absent_list.length); }
+        set('live-break-count', d.on_break); set('live-late-count', d.late_today);
+        set('live-late-min', d.total_late_minutes); set('live-unpaid-min', d.total_unpaid_break);
+        var net = document.getElementById('live-net');
+        if (net && d.net_by_currency) {
+          var keys = Object.keys(d.net_by_currency);
+          net.innerHTML = keys.length
+            ? keys.map(function (c) { return esc(d.currency_symbols[c] || '') + fmtMoney(d.net_by_currency[c]) + ' <span class="sub">' + esc(c) + '</span>'; }).join('<br>')
+            : '0.00';
+        }
+        lastAt = Date.now(); set('live-updated', 'just now');
+      }).catch(function () {});
+  }
+  setInterval(refresh, 30000);
+  setInterval(function () { var s = Math.round((Date.now() - lastAt) / 1000); if (s >= 5) set('live-updated', s + ' s ago'); }, 1000);
+})();
+</script>
+{% endblock %}

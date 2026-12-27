@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Audit log · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p class="lede">Immutable record of every admin change. Times shown in UTC.</p>
+<div class="card"><form method="get" class="row">
+  <div><label class="muted">Employee</label><select name="employee_id"><option value="0">All</option>{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if e.id == employee_id }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+  <div class="auto"><button class="btn" type="submit">Filter</button></div>
+</form></div>
+<div class="table-wrap"><table>
+<tr><th>When (UTC)</th><th>Admin</th><th>Employee</th><th>Entity</th><th>Field</th><th>Original</th><th>New</th><th>Reason</th><th>Request</th></tr>
+{% for l in logs %}<tr><td>{{ l.ts_utc.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ l.admin_name }}</td><td>{{ l.employee_name }}</td>
+<td>{{ l.entity }}{% if l.entity_id %} #{{ l.entity_id }}{% endif %}</td><td>{{ l.field }}</td><td>{{ l.old_value }}</td><td>{{ l.new_value }}</td><td>{{ l.reason }}</td>
+<td>{% if l.correction_request_id %}#{{ l.correction_request_id }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">No entries.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

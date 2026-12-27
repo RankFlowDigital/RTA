@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Payroll · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Biweekly payroll</h1>
+<p class="lede">Pay periods run Saturday → Friday, anchored on {{ anchor }}. Finalizing snapshots the numbers and writes Excel + CSV to <code>exports/payroll/</code>.</p>
+<div class="form-actions" style="margin:0 0 14px"><a class="btn" href="/admin/payroll/payment-report{% if sel %}?start={{ sel[0] }}&end={{ sel[1] }}{% endif %}">Generate Payment Report</a> <a class="btn ghost" href="/admin/payroll/payment-reports">Previous payment reports</a></div>
+<div class="card">
+  <div class="table-wrap"><table>
+  <tr><th>Period</th><th>Pay date (Fri)</th><th>Status</th><th></th></tr>
+  {% for s, e in periods %}
+  {% set rep = reports.get((s, e)) %}
+  <tr class="{{ 'current' if s <= today <= e }}">
+    <td>{{ s }} → {{ e }}{% if s <= today <= e %} <span class="pill info">current</span>{% endif %}</td>
+    <td>{{ e }}</td>
+    <td>{% if rep and rep.finalized %}<span class="pill ok">finalized {{ rep.generated_at.strftime('%Y-%m-%d') }}</span>{% elif e < today %}<span class="pill warn">ended, not finalized</span>{% else %}<span class="pill">open</span>{% endif %}</td>
+    <td class="right"><a class="btn small ghost" href="/admin/payroll?start={{ s }}&end={{ e }}">{{ 'View' if rep and rep.finalized else 'Preview' }}</a></td>
+  </tr>
+  {% endfor %}
+  </table></div>
+</div>
+
+{% if sel %}
+<h2>{{ sel[0] }} → {{ sel[1] }} {% if final %}<span class="pill ok">finalized by {{ final.finalized_by }}</span>{% else %}<span class="pill warn">live preview</span>{% endif %}</h2>
+{% if final %}
+<div class="form-actions" style="margin-top:0;margin-bottom:12px"><a class="btn" href="/admin/exports/download/payroll/{{ final.xlsx_path|basename }}">Download Excel</a>
+   <a class="btn ghost" href="/admin/exports/download/payroll/{{ final.csv_path|basename }}">Download CSV</a></div>
+{% if changed_after_final %}
+<div class="card" style="border-left:4px solid var(--warn, #c9a227)">
+  <h3 style="margin-top:0">Changed after finalization</h3>
+  <p class="muted">Attendance in this period was edited after it was finalized (admin corrections / additional work). The finalized figures below and the exported files are kept exactly as finalized. This table compares them with a live recalculation so the difference can be paid or recovered as an adjustment in a later payout. Nothing is changed automatically.</p>
+  <div class="table-wrap"><table>
+  <tr><th>Employee</th><th class="num">Days worked (final → now)</th><th class="num">Late min (final → now)</th><th class="num">Net pay finalized</th><th class="num">Net pay now</th><th class="num">Difference</th></tr>
+  {% for c in changed_after_final %}<tr><td>{{ c.employee }}</td><td class="num">{{ c.final_days }} → {{ c.live_days }}</td><td class="num">{{ c.final_late }} → {{ c.live_late }}</td><td class="num">{{ c.currency }} {{ c.final_net }}</td><td class="num">{{ c.currency }} {{ c.live_net }}</td><td class="num"><strong>{{ c.currency }} {{ c.difference }}</strong></td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endif %}
+{% else %}
+<form method="post" action="/admin/exports/payroll" class="row" style="margin-bottom:6px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="start" value="{{ sel[0] }}"><input type="hidden" name="end" value="{{ sel[1] }}">
+  <div class="auto"><button class="btn" type="submit" name="download" value="xlsx">Download Excel (current data)</button></div>
+  <div class="auto"><button class="btn ghost" type="submit" name="download" value="csv">Download CSV (current data)</button></div>
+</form>
+{% if sel[1] <= today %}
+<form method="post" action="/admin/payroll/finalize"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="start" value="{{ sel[0] }}"><input type="hidden" name="end" value="{{ sel[1] }}">
+  <button class="btn ok" type="submit" onclick="return confirm('Finalize this payroll period? Numbers will be frozen and files exported.')">Finalize & export this period</button></form>
+{% else %}<p class="muted">This period is still open; it can be finalized after {{ sel[1] }}. The downloads above always reflect the data at the moment you click.</p>{% endif %}
+{% endif %}
+
+<h3>Totals per employee</h3>
+<div class="table-wrap"><table>
+<tr>{% for k, label in total_columns %}<th class="{{ 'num' if k != 'employee' }}">{{ label }}</th>{% endfor %}</tr>
+{% for t in totals.values() %}<tr>{% for k, label in total_columns %}<td class="{{ 'num' if k != 'employee' }}">{{ t.get(k, '') }}</td>{% endfor %}</tr>{% endfor %}
+</table></div>
+
+<h3>Daily detail (9-hour shift = 8 paid hours + 60 min unpaid break already excluded; only unpaid break beyond that is deducted, over-break never twice)</h3>
+<div class="table-wrap"><table>
+<tr>{% for k, label in columns %}<th>{{ label }}</th>{% endfor %}</tr>
+{% for l in lines %}<tr class="{{ 'absent' if l.absent }}">{% for k, label in columns %}{% set v = l.get(k, '') %}<td class="{{ 'num' if v is number or (k.endswith('pay') or k.endswith('deduction') or k == 'rate') }}">{{ v if v not in (0, '0', '0.00') else '' }}</td>{% endfor %}</tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Employees · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Employee management</h1>
+
+{% if pending %}
+<div class="card" style="border-color:#f6dfae;background:#fffaf0">
+  <h2 style="margin-top:0">Waiting for approval ({{ pending|length }})</h2>
+  <p class="muted">These people signed up through an invite link. They cannot clock in until you approve them and set their schedule and pay.</p>
+  <div class="table-wrap"><table>
+  <tr><th>Name</th><th>Username</th><th>Submitted (UTC)</th><th>Actions</th></tr>
+  {% for p in pending %}
+  <tr><td>{{ p.full_name }}</td><td>{{ p.username }}</td><td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+    <td><a class="btn small ok" href="/admin/employees/{{ p.id }}/settings">Review &amp; approve</a>
+      <form class="inline-form" method="post" action="/admin/employees/{{ p.id }}/reject" onsubmit="return confirm('Reject this account? They will not be able to log in.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn small bad" type="submit">Reject</button></form></td></tr>
+  {% endfor %}
+  </table></div>
+</div>
+{% endif %}
+
+<div class="card" id="invites">
+  <h2 style="margin-top:0">Invite an employee</h2>
+  <p class="lede" style="margin-top:0">Creates a private link the employee opens on their own phone or computer (same Wi-Fi) to enter their name, username and password. Each link works <strong>once</strong> and expires after <strong>24 hours</strong>. The account stays <em>Pending approval</em> until you approve it.</p>
+  <form method="post" action="/admin/invites/create" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div><label class="muted">Who is this for? (optional note)</label><input type="text" name="note" placeholder="e.g. Maria Santos"></div>
+    <div class="auto"><button class="btn ok" type="submit">Create invite link</button></div>
+  </form>
+  {% if new_invite %}
+  <div class="flash" style="margin:14px 0 0">
+    <strong>New invite link — copy and send it to the employee:</strong>
+    <div class="row" style="margin-top:6px"><input type="text" id="invite-url" value="{{ invite_base }}/join/{{ new_invite }}" readonly onclick="this.select()">
+      <button class="btn auto" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('invite-url').value);this.textContent='Copied'">Copy</button></div>
+    <div class="muted" style="margin-top:4px">The link uses this PC's LAN address so it works from employee devices. If your PC's IP changes, create a new link.</div>
+  </div>
+  {% endif %}
+  {% if invites %}
+  <details style="margin-top:10px"><summary>Invite history ({{ invites|length }})</summary>
+  <div class="table-wrap" style="margin-top:6px"><table>
+  <tr><th>#</th><th>Note</th><th>Created by</th><th>Expires (UTC)</th><th>Status</th><th>Used by</th><th></th></tr>
+  {% for inv, st, exp in invites %}
+  <tr><td>{{ inv.id }}</td><td>{{ inv.note }}</td><td>{{ names.get(inv.created_by_id, '?') }}</td><td>{{ exp.strftime('%Y-%m-%d %H:%M') }}</td>
+    <td><span class="pill {{ 'ok' if st == 'valid' else ('info' if st == 'used' else 'bad') }}">{{ st }}</span></td>
+    <td>{{ names.get(inv.used_by_id, '') if inv.used_by_id else '' }}</td>
+    <td>{% if st == 'valid' %}<form class="inline-form" method="post" action="/admin/invites/{{ inv.id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn small ghost" type="submit">Cancel link</button></form>{% endif %}</td></tr>
+  {% endfor %}
+  </table></div></details>
+  {% endif %}
+</div>
+
+<div class="card">
+  <details>
+    <summary>Add an employee directly (no invite)</summary>
+    <form method="post" action="/admin/employees/create" class="stack" style="margin-top:8px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="row">
+        <div><label>Full name</label><input type="text" name="full_name" required></div>
+        <div><label>Username</label><input type="text" name="username" required></div>
+        <div><label>Initial password (min 8)</label><input type="text" name="password" required></div>
+      </div>
+      <label style="margin-bottom:8px"><input type="checkbox" name="use_default_schedule" value="1" onchange="document.querySelectorAll('#create-sched input,#create-sched select').forEach(function(x){x.disabled=this.checked}.bind(this));document.getElementById('create-sched').style.opacity=this.checked?'.45':'1'"> Follow the <strong>global default shift schedule</strong> ({{ default_schedule.start_time }}–{{ default_schedule.end_time }} {{ default_schedule.timezone }}) — no individual schedule</label>
+      <div class="row" id="create-sched">
+        <div><label>Timezone</label><select name="timezone">{% for tz in timezones %}<option value="{{ tz }}" {{ 'selected' if default_schedule.timezone == tz }}>{{ tz_labels.get(tz, tz) }}</option>{% endfor %}</select></div>
+        <div><label>Shift start</label><input type="time" name="start_time" value="{{ default_schedule.start_time }}" required></div>
+        <div><label>Shift end</label><input type="time" name="end_time" value="{{ default_schedule.end_time }}" required></div>
+      </div>
+      <div class="row">
+        <div><label>Pay type</label><select name="pay_type"><option value="daily">Daily rate</option><option value="hourly">Hourly rate</option></select></div>
+        <div><label>Currency</label><select name="currency">{% for c, sym in currencies.items() %}<option value="{{ c }}">{{ c }} ({{ sym }})</option>{% endfor %}</select></div>
+        <div><label>Rate</label><input type="number" step="0.01" min="0" name="rate" value="0" required></div>
+        <div><label>Effective from</label><input type="date" name="effective_from" value="{{ today }}" required></div>
+      </div>
+      <p class="muted">Workdays, paid minutes and break allowance come from the <a href="/admin/settings#default-schedule">global default schedule</a>; change them on the employee's settings page afterwards.</p>
+      <button class="btn ok" type="submit">Create employee</button>
+    </form>
+  </details>
+</div>
+
+<div class="table-wrap"><table>
+<tr><th>Name</th><th>Username</th><th>Status</th><th>Timezone</th><th>Shift</th><th>Pay</th><th>Actions</th></tr>
+{% for e in employees %}
+{% set sched, rate = info[e.id] %}
+<tr>
+  <td><a href="/admin/employees/{{ e.id }}/settings">{{ e.full_name }}</a></td>
+  <td>{{ e.username }}</td>
+  <td>{% if e.is_active %}<span class="pill ok">active</span>{% else %}<span class="pill bad">inactive</span>{% endif %}</td>
+  <td>{{ tz_labels.get(sched.timezone, sched.timezone) if sched else '—' }}</td>
+  <td class="nowrap">{% if sched %}{{ sched.start_time.strftime('%H:%M') }}–{{ sched.end_time.strftime('%H:%M') }}{% if sched.is_global_default %} <span class="pill info" title="Follows the global default shift schedule">default</span>{% endif %}{% else %}—{% endif %}</td>
+  <td>{% if rate %}{{ rate.pay_type }} {{ currencies.get(rate.currency, '') }}{{ '%.2f'|format(rate.rate) }} {{ rate.currency }}{% else %}—{% endif %}</td>
+  <td>
+    <a class="btn small ghost" href="/admin/employees/{{ e.id }}/settings">Settings</a>
+    <form class="inline-form" method="post" action="/admin/employees/{{ e.id }}/toggle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn small {{ 'bad' if e.is_active else 'ok' }}" type="submit">{{ 'Deactivate' if e.is_active else 'Reactivate' }}</button></form>
+    <details style="display:inline-block"><summary class="muted">Reset password</summary>
+      <form method="post" action="/admin/employees/{{ e.id }}/password" class="row" style="margin-top:4px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="text" name="password" placeholder="New password (min 8)" required><button class="btn small" type="submit">Set</button></form></details>
+  </td>
+</tr>
+{% else %}<tr><td colspan="7" class="muted">No approved employees yet. Create an invite link above.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

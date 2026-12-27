@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Attendance review · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Attendance review</h1>
+<div class="card">
+  <form method="get" class="row">
+    <div><label class="muted">Employee</label><select name="employee_id"><option value="0">All employees</option>{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if e.id == employee_id }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="muted">From</label><input type="date" name="start" value="{{ start }}"></div>
+    <div><label class="muted">To</label><input type="date" name="end" value="{{ end }}"></div>
+    <div class="auto"><button class="btn" type="submit">Show</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <p style="margin:0 0 8px"><a class="btn small" href="/admin/attendance/additional{% if employee_id %}?employee_id={{ employee_id }}{% endif %}">Log additional work (single day or bulk)</a></p>
+  <details><summary>Add a missing attendance record (reason required)</summary>
+  <form method="post" action="/admin/attendance/session/create" class="stack" style="margin-top:8px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Employee</label><select name="employee_id" required>{% for e in employees %}<option value="{{ e.id }}" {{ 'selected' if e.id == employee_id }}>{{ e.full_name }}</option>{% endfor %}</select></div>
+      <div><label>Date</label><input type="date" name="work_date" value="{{ end }}" required></div>
+      <div><label>Clock in</label><input type="time" name="clock_in" required></div>
+      <div><label>Clock out (optional)</label><input type="time" name="clock_out"></div>
+    </div>
+    <label>Reason</label><input type="text" name="reason" required>
+    <div class="form-actions"><button class="btn ok" type="submit">Create record</button></div>
+  </form></details>
+</div>
+
+{% for e, days in blocks %}
+<h2>{{ e.full_name }} <span class="muted">({{ e.username }})</span></h2>
+<div class="table-wrap"><table>
+<tr><th>Date</th><th>Status</th><th>Shift</th><th>In</th><th>Out</th><th class="num">Net work</th><th class="num">Late</th><th class="num">Early</th><th class="num">Break</th><th class="num">Unpaid</th><th class="num">Over</th><th class="num">OT</th><th>Edit</th></tr>
+{% for d in days %}
+<tr>
+  <td class="nowrap">{{ d.date }} <span class="muted">{{ d.date.strftime('%a') }}</span></td>
+  <td><span class="pill {{ 'bad' if d.absent else ('ok' if d.session else '') }}">{{ d.status_label }}</span>{% if d.exception_kind %}<br><span class="pill info">{{ d.exception_kind }}</span>{% endif %}{% if d.outage %}<br><span class="pill warn" title="The server was offline during part of this shift">server outage</span>{% endif %}</td>
+  <td class="nowrap">{% if d.is_workday and d.scheduled_start %}{{ d.scheduled_start.strftime('%H:%M') }}–{{ d.scheduled_end.strftime('%H:%M') }}<br><span class="muted">{{ d.tz }}</span>{% else %}Day off{% endif %}</td>
+  <td class="nowrap">{{ d.clock_in.strftime('%H:%M') if d.clock_in else '' }}{% if d.early_clockin_minutes %} <span class="muted" title="Early clock-in: not paid, paid time starts at shift start">(early {{ d.early_clockin_minutes }}m)</span>{% endif %}</td>
+  <td>{{ d.clock_out.strftime('%H:%M') if d.clock_out else '' }}</td>
+  <td class="num">{{ d.display_work_minutes|hm if d.session else '' }}</td>
+  <td class="num">{{ d.late_minutes or '' }}</td><td class="num">{{ d.early_minutes or '' }}</td>
+  <td class="num">{{ d.breaks.total or '' }}</td><td class="num">{{ d.breaks.unpaid or '' }}</td><td class="num">{{ d.breaks.over or '' }}</td>
+  <td class="num">{{ d.overtime_minutes or '' }}</td>
+  <td>
+    {% if locked and locked.get((e.id, d.date)) %}
+    <div><span class="pill" title="Employees can no longer submit corrections for this date. Admin edits are still allowed and are logged.">past employee deadline · admin edit</span></div>
+    {% endif %}
+    {% if d.can_reopen %}
+    <details class="reopen"><summary class="muted">Reopen shift</summary>
+      <form method="post" action="/admin/attendance/session/{{ d.session.id }}/reopen" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="muted">Admin override: back to Clocked in / Working on the same shift. The clock-out is cleared and logged.</div>
+        <label>Reason (required)</label><input type="text" name="reason" required placeholder="e.g. accidental clock-out">
+        <button class="btn small ok" type="submit" style="margin-top:6px" onclick="return confirm('Reopen this shift? The clock-out will be cleared and the override logged.')">Reopen shift</button>
+      </form></details>
+    {% endif %}
+    {% if d.session %}
+    <details><summary class="muted">Edit</summary>
+      <form method="post" action="/admin/attendance/session/{{ d.session.id }}/edit" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>Clock in</label><input type="time" name="clock_in" value="{{ d.clock_in.strftime('%H:%M') }}">
+        <label>Clock out (blank = still open)</label><input type="time" name="clock_out" value="{{ d.clock_out.strftime('%H:%M') if d.clock_out else '' }}">
+        <label>Reason (required)</label><input type="text" name="reason" required>
+        <button class="btn small" type="submit" style="margin-top:6px">Save</button>
+      </form>
+      {% for bid, bs, be, mins in d.break_rows %}
+      <form method="post" action="/admin/attendance/break/{{ bid }}/edit" class="stack" style="border-top:1px solid var(--line);margin-top:8px;padding-top:6px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="muted">Break #{{ loop.index }} ({{ mins }} min)</div>
+        <div class="row"><div><label>Start</label><input type="time" name="start" value="{{ bs.strftime('%H:%M') }}"></div>
+        <div><label>End</label><input type="time" name="end" value="{{ be.strftime('%H:%M') if be else '' }}"></div></div>
+        <label>Reason (required)</label><input type="text" name="reason" required>
+        <button class="btn small" type="submit" style="margin-top:6px">Save break</button>
+        <button class="btn small bad" type="submit" name="delete" value="1" style="margin-top:6px">Delete break</button>
+      </form>
+      {% endfor %}
+    </details>
+    {% elif d.needs_outage_review %}
+    <details><summary class="muted">Mark absent</summary>
+      <form method="post" action="/admin/settings/absence/mark" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="employee_id" value="{{ e.id }}"><input type="hidden" name="date" value="{{ d.date }}">
+        <div class="muted">Not auto-marked: the server was offline during this shift.</div>
+        <label>Reason (required)</label><input type="text" name="reason" required>
+        <button class="btn small bad" type="submit" style="margin-top:6px">Mark absent</button>
+      </form></details>
+    {% elif d.absent %}
+    <details><summary class="muted">Clear absence</summary>
+      <form method="post" action="/admin/settings/absence/clear" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="employee_id" value="{{ e.id }}"><input type="hidden" name="date" value="{{ d.date }}">
+        <label>Reason (required)</label><input type="text" name="reason" required>
+        <button class="btn small" type="submit" style="margin-top:6px">Clear</button>
+      </form></details>
+    {% endif %}
+    <details><summary class="muted">Exception</summary>
+      <form method="post" action="/admin/employees/{{ e.id }}/exception" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="date" value="{{ d.date }}">
+        <select name="kind">{% for k, v in exception_kinds.items() %}<option value="{{ k }}" {{ 'selected' if d.exception_kind == k }}>{{ v }}</option>{% endfor %}<option value="remove">— Remove —</option></select>
+        <input type="text" name="note" placeholder="Note / reason" style="margin-top:4px">
+        <button class="btn small" type="submit" style="margin-top:6px">Save</button>
+      </form></details>
+  </td>
+</tr>
+{% endfor %}
+</table></div>
+{% else %}<p class="muted">No employees.</p>{% endfor %}
+{% endblock %}

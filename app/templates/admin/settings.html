@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}System settings · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Local system settings</h1>
+<div class="grid">
+<div class="card">
+  <h2 style="margin-top:0">Payroll & rules</h2>
+  <form method="post" action="/admin/settings" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>First / next payroll Friday (anchor)</label><input type="date" name="payroll_friday" value="{{ anchor or '' }}">
+    <p class="muted">All biweekly Saturday→Friday periods are calculated from this date. Changing it does not alter already finalized reports.</p>
+    <label>Default grace period for new employees (minutes)</label><input type="number" name="default_grace" min="0" max="240" value="{{ default_grace }}">
+    <p class="muted">Same value as the grace in the global default schedule below; per-employee grace is set in each employee's schedule version.</p>
+    <div class="form-actions"><button class="btn ok" type="submit">Save settings</button></div>
+  </form>
+  {% if next_periods %}<h3>Upcoming periods</h3><ul class="muted">{% for s, e in next_periods %}<li>{{ s }} → {{ e }} (pay {{ e }})</li>{% endfor %}</ul>{% endif %}
+  <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+  <h3 style="margin-top:0">Payment report (admin only)</h3>
+  <form method="post" action="/admin/settings/payment" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Mel's Wise email (PHP contractors are paid through this account)</label><input type="email" name="mel_wise_email" value="{{ mel_wise_email }}" placeholder="name@example.com">
+    <p class="muted">Shown in the payment report's PHP section and conversion note. Never visible to employees.</p>
+    <label>USD contractor display order</label><input type="text" name="usd_display_order" value="{{ usd_display_order }}" placeholder="e.g. Alex, Blair, Casey">
+    <p class="muted">Comma-separated first names (or full names). USD contractors appear in this order in the payroll page and the payment report; anyone not listed follows alphabetically, and a removed person is simply skipped.</p>
+    <div class="form-actions"><button class="btn" type="submit">Save</button></div>
+  </form>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Maintenance</h2>
+  <table>
+    <tr><td>Employee link</td><td>{% if mdns.active %}<strong><a href="{{ mdns.url }}">{{ mdns.url }}</a></strong> <span class="pill ok">announced on the LAN</span>{% elif mdns.enabled %}<strong>{{ mdns.url }}</strong> <span class="pill warn">not announced</span>{% if mdns.error %}<div class="muted">{{ mdns.error }}</div>{% endif %}{% else %}<span class="muted">friendly name disabled (ENABLE_MDNS=false)</span>{% endif %}
+      <div class="muted">Also works by IP: {% for ip in mdns.ips %}http://{{ ip }}:{{ mdns.port }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}. The name follows this PC even when the router changes its IP.</div></td></tr>
+    <tr><td>Server timezone</td><td>{{ settings.SERVER_TIMEZONE }}</td></tr>
+    <tr><td>Listening on</td><td>{{ settings.HOST }}:{{ settings.PORT }}</td></tr>
+    <tr><td>Private network only</td><td>{{ 'yes' if settings.PRIVATE_NETWORK_ONLY else 'no' }}</td></tr>
+    <tr><td>Retention</td><td>{{ settings.RETENTION_DAYS }} days, daily at {{ '%02d:05'|format(settings.RETENTION_HOUR) }}</td></tr>
+    <tr><td>Absence check</td><td>every {{ settings.ABSENCE_CHECK_MINUTES }} min</td></tr>
+    <tr><td>Database</td><td><code>{{ settings.DATABASE_PATH }}</code></td></tr>
+    <tr><td>Backups</td><td><code>{{ settings.BACKUP_DIR }}</code></td></tr>
+  </table>
+  <p class="muted">Port, host and retention are changed in the <code>.env</code> file (restart required).</p>
+  <div class="form-actions">
+    <form method="post" action="/admin/settings/backup" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">Backup database now</button></form>
+    <form method="post" action="/admin/settings/absence-check" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn ghost" type="submit">Run absence check</button></form>
+    <form method="post" action="/admin/settings/cleanup" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn warn" type="submit" onclick="return confirm('Backup, finalize needed reports, then delete raw attendance older than the retention window?')">Run cleanup now</button></form>
+  </div>
+  <h3 id="outages">Power-outage recovery</h3>
+  <p class="muted">Every clock/break action is written to disk immediately (fsync on commit). A heartbeat is stored every {{ 30 }} s; a gap on restart is recorded as an outage, open sessions keep running from their original clock-in, and absence checks for shifts that overlapped the outage are held for review. Last heartbeat: <strong>{{ last_heartbeat.strftime('%Y-%m-%d %H:%M:%S') if last_heartbeat else '—' }}</strong> UTC.</p>
+  {% if outage_history %}<div class="table-wrap"><table><tr><th>Type</th><th>Offline from (UTC)</th><th>Back (UTC)</th><th class="num">Minutes</th><th>Clocked in at the time / scope</th><th></th></tr>
+  {% for o, det in outage_history %}<tr><td class="nowrap">{{ outage_kinds.get(o.kind, o.kind or 'server') }}{% if o.recorded_by %}<div class="muted">recorded by {{ o.recorded_by }}</div>{% endif %}</td><td class="nowrap">{{ o.started_at_utc.strftime('%Y-%m-%d %H:%M') }}</td><td class="nowrap">{{ o.ended_at_utc.strftime('%Y-%m-%d %H:%M') }}</td><td class="num">{{ det.minutes if det.minutes is defined else ((o.ended_at_utc - o.started_at_utc).total_seconds() // 60)|int }}</td>
+  <td>{% if o.recorded_by %}{% if o.user_id %}employee #{{ o.user_id }}{% else %}everyone{% endif %}{% if o.note %}<div class="muted">{{ o.note }}</div>{% endif %}{% else %}{% for a in det.affected %}{{ a.employee }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}{% endif %}</td><td>{% if o.acknowledged %}<span class="pill ok">reviewed</span>{% else %}<span class="pill warn">to review</span>{% endif %}</td></tr>{% endfor %}
+  </table></div>{% else %}<p class="muted">No outages recorded.</p>{% endif %}
+  <details style="margin-top:10px"><summary class="muted">Record a verified outage (power cut at an employee's location, or a server outage that was not detected)</summary>
+  <form method="post" action="/admin/settings/outage/record" class="stack" style="margin-top:8px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Type</label><select name="kind">{% for k, v in outage_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Affects</label><select name="employee_id"><option value="">Everyone</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="row">
+      <div><label>From ({{ settings.SERVER_TIMEZONE }})</label><input type="datetime-local" name="start_local" required></div>
+      <div><label>To ({{ settings.SERVER_TIMEZONE }})</label><input type="datetime-local" name="end_local" required></div>
+    </div>
+    <label>How it was verified (required, logged)</label><input type="text" name="note" required placeholder="e.g. Utility advisory for Barangay X, 04:40–06:10; photo of advisory received">
+    <p class="muted">Only an outage that was in progress at the scheduled shift start allows a late clock-in to be corrected. This record is written to the audit log.</p>
+    <div class="form-actions"><button class="btn" type="submit">Record outage</button></div>
+  </form></details>
+  <h3>Recent backups</h3>
+  <ul class="muted">{% for b in backups %}<li>{{ b.name }}</li>{% else %}<li>None yet</li>{% endfor %}</ul>
+</div>
+</div>
+<div class="card" id="default-schedule">
+  <h2>Global default shift schedule</h2>
+  <p class="lede" style="margin-top:0">Applies automatically to every employee who has <strong>no individual schedule</strong> — existing and new. An employee's own schedule version always takes priority; this default is used only when none exists.</p>
+  <form method="post" action="/admin/settings/default-schedule" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Timezone</label><select name="timezone">{% for tz in timezones %}<option value="{{ tz }}" {{ 'selected' if default_schedule.timezone == tz }}>{{ tz_labels.get(tz, tz) }}</option>{% endfor %}</select></div>
+      <div><label>Shift start</label><input type="time" name="start_time" value="{{ default_schedule.start_time }}" required></div>
+      <div><label>Shift end</label><input type="time" name="end_time" value="{{ default_schedule.end_time }}" required></div>
+      <div><label>Grace (min)</label><input type="number" name="grace_minutes" min="0" max="240" value="{{ default_schedule.grace_minutes }}"></div>
+    </div>
+    <label>Workdays (unchecked = days off)</label>
+    <div>{% set wd = default_schedule.workdays.split(',') %}{% for i in range(7) %}<label style="display:inline-flex;margin-right:10px"><input type="checkbox" name="workdays" value="{{ i }}" {{ 'checked' if i|string in wd }}> {{ weekdays[i] }}</label>{% endfor %}</div>
+    <div class="row">
+      <div><label>Standard paid minutes/day</label><input type="number" name="standard_paid_minutes" min="60" max="1440" value="{{ default_schedule.standard_paid_minutes }}"></div>
+      <div><label>Break allowance (min)</label><input type="number" name="break_allowance_minutes" min="0" max="480" value="{{ default_schedule.break_allowance_minutes }}"></div>
+      <div><label>Paid break (min)</label><input type="number" name="paid_break_minutes" min="0" max="480" value="{{ default_schedule.paid_break_minutes }}"></div>
+      <div><label>Reason (logged)</label><input type="text" name="reason" placeholder="optional"></div>
+    </div>
+    <div class="form-actions"><button class="btn ok" type="submit">Save default schedule</button></div>
+  </form>
+  <h3>Currently following the default ({{ on_default|length }})</h3>
+  <p class="muted" style="margin-bottom:0">{% for e in on_default %}<a href="/admin/employees/{{ e.id }}/settings">{{ e.full_name }}</a>{{ ', ' if not loop.last }}{% else %}No employee is on the default right now — every approved employee has an individual schedule.{% endfor %}</p>
+</div>
+
+<h2>System log</h2>
+<div class="table-wrap"><table>
+<tr><th>When (UTC)</th><th>Level</th><th>Message</th></tr>
+{% for l in logs %}<tr><td>{{ l.ts_utc.strftime('%Y-%m-%d %H:%M:%S') }}</td><td><span class="pill {{ 'bad' if l.level in ('ERROR','WARNING') else '' }}">{{ l.level }}</span></td><td>{{ l.message }}</td></tr>
+{% else %}<tr><td colspan="3" class="muted">No entries yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}
