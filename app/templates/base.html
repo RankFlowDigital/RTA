@@ -25,6 +25,7 @@
         <a href="/admin/payroll/payment-report" class="{{ 'active' if request.url.path.startswith('/admin/payroll/payment-report') }}">Payment report</a>
         <a href="/admin/monthly" class="{{ 'active' if request.url.path.startswith('/admin/monthly') }}">Monthly</a>
         <a href="/admin/exports" class="{{ 'active' if request.url.path.startswith('/admin/exports') }}">Exports</a>
+        <a href="/admin/devices" class="{{ 'active' if request.url.path.startswith('/admin/devices') }}">Devices</a>
         <a href="/admin/audit" class="{{ 'active' if request.url.path.startswith('/admin/audit') }}">Audit log</a>
         <a href="/admin/settings" class="{{ 'active' if request.url.path.startswith('/admin/settings') }}">Settings</a>
       {% elif user.is_approved %}

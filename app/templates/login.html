@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Sign in · {{ app_name }}{% endblock %}
+{% block scripts %}{% if device_lock %}<script src="/static/device.js?v=2"></script>{% endif %}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
 {% block content %}
 <div class="auth-brand">
@@ -8,10 +9,16 @@
   <p>{{ app_name }}</p>
 </div>
 <div class="card">
-  <form method="post" action="/login" class="stack">
+  {% if waiting %}<div class="flash warn" style="margin:0 0 12px">Waiting for approval: an admin must approve this device in Admin &rarr; Devices before you can sign in here. Nothing else is needed from you.</div>{% endif %}
+  <form method="post" action="/login" class="stack" id="login-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Username</label><input type="text" name="username" autocomplete="username" autofocus required>
     <label>Password</label><input type="password" name="password" autocomplete="current-password" required>
+    {% if device_lock %}
+    <input type="hidden" name="device_pub" value=""><input type="hidden" name="device_sig" value=""><input type="hidden" name="device_secret" value="">
+    <div id="device-name-row"><label>Device name <span class="muted">(used only the first time this device signs in)</span></label><input type="text" name="device_name" maxlength="60" placeholder="e.g. Maria's Android phone"></div>
+    <p class="muted" id="device-note" style="margin:0">Only devices approved by an admin can sign in.</p>
+    {% endif %}
     <div class="form-actions"><button class="btn block" type="submit">Log in</button></div>
   </form>
 </div>
