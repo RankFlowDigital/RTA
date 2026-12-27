@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Corrections · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Correction requests</h1>
+<div class="card">
+  <h2 style="margin-top:0">Submit a request</h2>
+  <p class="muted">Use this when you forgot to clock in, clock out, start a break, or end a break. Your admin will review it.</p>
+  <p class="muted"><strong>Deadline:</strong> a correction can be submitted only until 11:59 PM on the second business day after the work date (your workweek and timezone; e.g. Monday → Wednesday 11:59 PM, Friday → Tuesday 11:59 PM). After that: {{ locked_message }}</p>
+  <form method="post" action="/me/corrections" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="row">
+      <div><label>Date</label><input type="date" name="work_date" value="{{ today }}" max="{{ today }}" required></div>
+      <div><label>What needs correcting</label><select name="kind">{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+      <div><label>Correct time (your timezone)</label><input type="time" name="proposed_time" required></div>
+    </div>
+    <div class="row">
+      <div><label>Cause (optional — pick one if an outage caused it)</label>
+        <select name="outage_kind"><option value="">— not an outage —</option>{% for k, v in outage_kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></div>
+    </div>
+    <p class="muted">Describe what happened and the correct time. If a power or server outage caused it, pick the cause so your admin can see it. Your admin approves or rejects every request.</p>
+    <label>Reason</label><textarea name="reason" required placeholder="e.g. Forgot to clock out; left the office at 17:30"></textarea>
+    <div class="form-actions"><button class="btn" type="submit">Submit request</button></div>
+  </form>
+</div>
+<h2>My requests</h2>
+<div class="table-wrap"><table>
+<tr><th>Submitted</th><th>Date</th><th>Type</th><th>Proposed</th><th>Reason</th><th>Status</th><th>Admin note</th></tr>
+{% for r in requests %}
+<tr><td>{{ r.created_at.strftime('%Y-%m-%d') }}</td><td>{{ r.work_date }}{% if r.status == 'pending' and expired and r.id in expired %}<div><span class="pill bad">expired</span></div>{% endif %}</td><td>{{ kinds.get(r.kind, r.kind) }}</td>
+<td>{{ r.proposed_local.strftime('%H:%M') }}</td><td>{{ r.reason }}{% if r.outage_kind %}<div class="muted">cause: {{ outage_kinds.get(r.outage_kind, r.outage_kind) }}{% if r.outage_id %} · matches a recorded outage{% elif r.outage_source == 'admin_verified' %} · verified by your admin{% elif r.outage_source == 'employee_reported' %} · employee-reported (not yet confirmed by the server or admin){% endif %}</div>{% endif %}</td>
+<td><span class="pill {{ 'ok' if r.status == 'approved' else ('bad' if r.status == 'rejected' else ('' if r.status == 'superseded' else 'warn')) }}">{{ r.status }}</span></td>
+<td>{{ r.admin_note }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No requests yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

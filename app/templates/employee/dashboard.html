@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Today · {{ app_name }}{% endblock %}
+{% block mainclass %}employee{% endblock %}
+{% block content %}
+<div id="live" data-endpoint="/api/me/status"></div>
+<div id="offline-note" class="flash warn" style="display:none">Connection to the attendance server was lost — it may be restarting or the PC may be off. Your clock-in and breaks are already saved on the server; the timer will continue from your original clock-in when it is back. This page will reconnect automatically.</div>
+<div class="today-grid">
+<div class="card status-card">
+  <div class="muted">{{ day.date.strftime('%A, %d %B %Y') }} · {{ day.tz }} · server time <span id="server-clock">--:--:--</span></div>
+  <div style="margin:12px 0 6px"><span class="status-badge status-{{ day.status }}">{{ day.status_label }}</span></div>
+  <div class="muted">{% if day.is_workday %}Today's paid work time (inside your shift){% else %}Today's work time{% endif %}</div>
+  {% set wm = day.display_work_minutes %}
+  <div class="timer" id="work-timer">{{ '%02d:%02d:00' % (wm // 60, wm % 60) }}</div>
+  <div class="muted">
+    {% if day.clock_in %}In {{ day.clock_in.strftime('%H:%M') }}{% endif %}
+    {% if day.clock_out %} · Out {{ day.clock_out.strftime('%H:%M') }}{% endif %}
+    {% if day.scheduled_start and day.is_workday %} · Shift {{ day.scheduled_start.strftime('%H:%M') }}–{{ day.scheduled_end.strftime('%H:%M') }}{% elif not day.is_workday %} · Scheduled day off{% endif %}
+  </div>
+  {% if day.early_clockin_minutes %}<div style="margin-top:6px"><span class="pill info">Early clock-in {{ day.early_clockin_minutes }} min (paid time starts at {{ day.scheduled_start.strftime('%H:%M') }})</span></div>{% endif %}
+  {% if day.late_minutes %}<div style="margin-top:6px"><span class="pill warn">Late {{ day.late_minutes }} min</span></div>{% endif %}
+  {% if day.clock_out and day.early_minutes %}<div style="margin-top:6px"><span class="pill warn">Early logout {{ day.early_minutes }} min</span></div>{% endif %}
+  {% if day.clock_out and day.overtime_minutes %}<div style="margin-top:6px"><span class="pill info">Extra work {{ day.overtime_minutes }} min (recorded only)</span></div>{% endif %}
+
+  <div class="actions">
+    {% set s = day.status %}
+    <form method="post" action="/me/action/clock_in"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn ok block" type="submit" {% if day.session %}disabled{% endif %}>Clock in</button></form>
+    <form method="post" action="/me/action/clock_out"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn bad block" type="submit" {% if not day.session or day.clock_out or day.on_break %}disabled{% endif %}>Clock out</button></form>
+    <form method="post" action="/me/action/break_start"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn warn block" type="submit" {% if not day.can_start_break %}disabled{% endif %}>Start break</button></form>
+    <form method="post" action="/me/action/break_end"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="btn info block" type="submit" {% if not day.on_break %}disabled{% endif %}>End break</button></form>
+  </div>
+  {% if day.session and not day.clock_out and day.session.work_date != day.date %}
+    <div class="flash warn" style="margin-top:12px">You are still clocked in from {{ day.session.work_date }}. Please clock out, then submit a correction request if the time is wrong.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">Break dashboard</h2>
+  <div class="muted">Allowance {{ day.breaks.allowance }} min per shift · first {{ day.breaks.paid_allowance }} min paid · no new breaks in the final 60 min of your shift</div>
+  <div class="timer" id="break-timer" style="font-size:30px">{{ '%02d:%02d:00' % (day.breaks.total // 60, day.breaks.total % 60) }}</div>
+  <div class="bar"><span id="b-bar" style="width:{{ [100, day.breaks.total * 100 / day.breaks.allowance]|min }}%" class="{{ 'bad' if day.breaks.over else ('warn' if day.breaks.unpaid else '') }}"></span></div>
+  <div class="break-grid">
+    <div class="b"><div class="v" id="b-total">{{ day.breaks.total|hm }}</div><div class="k">Total used</div></div>
+    <div class="b"><div class="v" id="b-paid">{{ day.breaks.paid|hm }}</div><div class="k">Paid used</div></div>
+    <div class="b"><div class="v" id="b-unpaid">{{ day.breaks.unpaid|hm }}</div><div class="k">Unpaid used</div></div>
+    <div class="b"><div class="v" id="b-remaining">{{ day.breaks.remaining|hm }}</div><div class="k">Remaining</div></div>
+    <div class="b"><div class="v" id="b-over" style="color:var(--bad)">{{ day.breaks.over|hm }}</div><div class="k">Over-break</div></div>
+    <div class="b"><div class="v">{% if day.can_start_break %}<span class="pill ok">Yes</span>{% else %}<span class="pill bad">No</span>{% endif %}</div><div class="k">New break allowed?</div></div>
+  </div>
+  {% if not day.can_start_break and day.break_block_reason %}<p class="muted" style="margin-bottom:0">{{ day.break_block_reason }}</p>{% endif %}
+  {% if day.on_break and day.open_break_started %}<p class="muted" style="margin-bottom:0">Current break started at {{ day.open_break_started.strftime('%H:%M') }}.</p>{% endif %}
+</div>
+
+{% if paid %}
+<div class="card" id="paid-card">
+  <h2 style="margin-top:0">Paid hours today</h2>
+  <div class="muted">{% if day.is_workday and day.scheduled_start %}Your {{ (day.shift_minutes / 60)|round(1)|string|replace('.0','') }}-hour shift = {{ (paid.standard / 60)|round(1)|string|replace('.0','') }} paid hours{% if day.unpaid_break_allowance %} + {{ day.unpaid_break_allowance }} min unpaid break{% endif %}. The {{ day.breaks.paid_allowance }}-min paid break is counted inside the paid hours, not on top.{% else %}Scheduled day off: work today is recorded as extra work only.{% endif %}</div>
+  <table class="paid-table">
+    <tr><td>Regular paid work</td><td class="num" id="p-regular">{{ paid.regular|hm }}</td></tr>
+    <tr><td>Paid break<div class="muted note">first {{ day.breaks.paid_allowance }} min of your break</div></td><td class="num" id="p-break">{{ paid.paid_break|hm }}</td></tr>
+    <tr class="total"><td>Total paid hours<div class="muted note">max {{ paid.standard|hm }}</div></td><td class="num" id="p-total">{{ paid.total|hm }}</td></tr>
+  </table>
+  {% if day.is_workday and day.session %}
+  <div class="muted" id="p-note" style="margin-top:6px">
+    {% set cap = paid.standard - day.late_minutes - day.deductible_break_minutes - (day.early_minutes if day.clock_out else 0) %}
+    {% if cap < paid.standard %}Reduced from {{ paid.standard|hm }} by:{% if day.late_minutes %} late {{ day.late_minutes }} min{% endif %}{% if day.clock_out and day.early_minutes %} · early logout {{ day.early_minutes }} min{% endif %}{% if day.deductible_break_minutes %} · unpaid break beyond allowance {{ day.deductible_break_minutes }} min{% endif %}.{% elif not day.clock_out %}Counting live while you work inside your shift; nothing has reduced today's paid hours.{% else %}Full paid hours — no late minutes, early logout or over-break.{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card" id="breaks-card">
+  <h2 style="margin-top:0">Today's breaks</h2>
+  {% if day.break_rows %}
+  <table><tr><th>Start</th><th>End</th><th class="num">Minutes</th></tr>
+  {% for bid, bs, be, mins in day.break_rows %}
+    <tr><td>{{ bs.strftime('%H:%M') }}</td>
+        <td>{% if be %}{{ be.strftime('%H:%M') }}{% else %}<span class="pill warn">ongoing</span>{% endif %}</td>
+        <td class="num">{{ mins }}</td></tr>
+  {% endfor %}
+  <tr class="total"><td colspan="2">Total</td><td class="num">{{ day.breaks.total }}</td></tr>
+  </table>
+  {% else %}
+  <p class="muted" style="margin:10px 0 0">No breaks yet today.</p>
+  {% endif %}
+</div>
+</div>
+{% if period %}
+<div class="card" id="period-card">
+  <h2 style="margin-top:0">This {{ period_label }} · {{ period.start }} → {{ period.end }}</h2>
+  <div class="muted">Your own time records only — minutes, hours and days. Totals include today so far{% if period.open_day %} (today is still counting){% endif %}.</div>
+  <div class="grid tight" style="margin-top:12px">
+    <div class="stat"><div class="label">Payable work</div><div class="value">{{ period.payable_minutes|hm }}</div><div class="sub">{{ '%.2f'|format(period.payable_hours) }} payable hours · {{ period.payable_minutes }} min</div></div>
+    <div class="stat"><div class="label">Payable workdays</div><div class="value">{{ period.payable_workdays }}</div><div class="sub">of {{ period.scheduled_workdays }} scheduled so far</div></div>
+    <div class="stat"><div class="label">Late minutes</div><div class="value">{{ period.late_minutes }}<span class="sub"> min</span></div><div class="sub">total incurred</div></div>
+    <div class="stat"><div class="label">Over-break minutes</div><div class="value">{{ period.over_break_minutes }}<span class="sub"> min</span></div><div class="sub">beyond the 90-min allowance</div></div>
+    <div class="stat"><div class="label">Deduction minutes</div><div class="value">{{ period.deduction_minutes }}<span class="sub"> min</span></div><div class="sub">late {{ period.late_minutes }} · early logout {{ period.early_minutes }} · unpaid break beyond allowance {{ period.deductible_break_minutes }}</div></div>
+    <div class="stat"><div class="label">Absences</div><div class="value">{{ period.absences }}<span class="sub"> day{{ '' if period.absences == 1 else 's' }}</span></div><div class="sub">{{ period.days_worked }} day{{ '' if period.days_worked == 1 else 's' }} with a record</div></div>
+    <div class="stat"><div class="label">Break used</div><div class="value">{{ period.break_total_minutes|hm }}</div><div class="sub">paid {{ period.paid_break_minutes }} min · unpaid {{ period.unpaid_break_minutes }} min</div></div>
+    <div class="stat"><div class="label">Extra work</div><div class="value">{{ period.extra_minutes|hm }}</div><div class="sub">recorded only, outside the shift</div></div>
+  </div>
+  <p class="muted" style="margin:10px 0 0">Need the day-by-day list? <a href="/me/history?start={{ period.start }}&end={{ period.end }}">Open My history for this period</a>.</p>
+</div>
+{% endif %}
+<p class="muted">Forgot to clock in or out? <a href="/me/corrections">Submit a correction request</a>.</p>
+{% endblock %}
+{% block scripts %}<script src="/static/app.js?v={{ static_v('app.js') }}"></script>{% endblock %}

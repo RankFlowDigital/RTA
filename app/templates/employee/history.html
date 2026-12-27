@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}My history · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>My attendance history</h1>
+<div class="card">
+  <form method="get" class="row">
+    <div><label class="muted">From</label><input type="date" name="start" value="{{ start }}"></div>
+    <div><label class="muted">To</label><input type="date" name="end" value="{{ end }}"></div>
+    <div class="auto"><button class="btn" type="submit">Filter</button></div>
+  </form>
+</div>
+<div class="card">
+  <h2 style="margin-top:0">Paid hours in this range</h2>
+  <div class="muted">A full 9-hour shift = 8 paid hours (7h 30m regular work + 30 min paid break, counted inside the 8 hours, not on top). Late minutes, early logout and unpaid break beyond the allowance reduce the total.</div>
+  <table class="paid-table">
+    <tr><td>Regular paid work hours</td><td class="num">{{ totals.paid_regular|hm }}</td></tr>
+    <tr><td>Paid break</td><td class="num">{{ totals.paid_break|hm }}</td></tr>
+    <tr class="total"><td>Total paid hours</td><td class="num">{{ totals.paid_total|hm }}</td></tr>
+  </table>
+</div>
+<div class="grid tight">
+  <div class="stat"><div class="label">Days worked</div><div class="value">{{ totals.worked }}</div></div>
+  <div class="stat"><div class="label">Absences</div><div class="value">{{ totals.absences }}</div></div>
+  <div class="stat"><div class="label">Late</div><div class="value">{{ totals.late }}<span class="sub"> min</span></div></div>
+  <div class="stat"><div class="label">Early logout</div><div class="value">{{ totals.early }}<span class="sub"> min</span></div></div>
+  <div class="stat"><div class="label">Unpaid break</div><div class="value">{{ totals.unpaid }}<span class="sub"> min</span></div></div>
+  <div class="stat"><div class="label">Over-break</div><div class="value">{{ totals.over }}<span class="sub"> min</span></div></div>
+  <div class="stat"><div class="label">Extra work</div><div class="value">{{ totals.overtime }}<span class="sub"> min</span></div></div>
+  {% if summary %}
+  <div class="stat"><div class="label">Deduction minutes</div><div class="value">{{ summary.deduction_minutes }}<span class="sub"> min</span></div><div class="sub">late + early logout + unpaid break beyond allowance</div></div>
+  <div class="stat"><div class="label">Payable workdays</div><div class="value">{{ summary.payable_workdays }}</div><div class="sub">of {{ summary.scheduled_workdays }} scheduled</div></div>
+  {% endif %}
+</div>
+<div class="table-wrap">
+<table>
+<tr><th>Date</th><th>Status</th><th>Shift</th><th>In</th><th>Out</th><th class="num">Work</th><th class="num" title="Regular paid work + paid break = total paid">Regular paid</th><th class="num">Paid break</th><th class="num">Total paid</th><th class="num">Late</th><th class="num">Early</th><th class="num">Break</th><th class="num">Paid</th><th class="num">Unpaid</th><th class="num">Over</th><th class="num">Extra</th></tr>
+{% for d in days %}
+<tr>
+  <td class="nowrap">{{ d.date }} <span class="muted">{{ d.date.strftime('%a') }}</span></td>
+  <td><span class="pill {{ 'bad' if d.absent else ('ok' if d.session else '') }}">{{ d.status_label }}</span>{% if d.exception_kind %} <span class="pill info">{{ d.exception_kind }}</span>{% endif %}</td>
+  <td class="nowrap">{% if d.is_workday and d.scheduled_start %}{{ d.scheduled_start.strftime('%H:%M') }}–{{ d.scheduled_end.strftime('%H:%M') }}{% else %}Day off{% endif %}</td>
+  <td class="nowrap">{{ d.clock_in.strftime('%H:%M') if d.clock_in else '' }}{% if d.early_clockin_minutes %} <span class="muted">(early {{ d.early_clockin_minutes }}m)</span>{% endif %}</td>
+  <td>{{ d.clock_out.strftime('%H:%M') if d.clock_out else '' }}</td>
+  <td class="num">{{ d.display_work_minutes|hm if d.session else '' }}</td>
+  {% set p = paid[d.date] %}
+  <td class="num">{{ p.regular|hm if d.session and d.is_workday else '' }}</td>
+  <td class="num">{{ p.paid_break|hm if d.session and d.is_workday else '' }}</td>
+  <td class="num"><strong>{{ p.total|hm if d.session and d.is_workday else '' }}</strong></td>
+  <td class="num">{{ d.late_minutes or '' }}</td>
+  <td class="num">{{ d.early_minutes or '' }}</td>
+  <td class="num">{{ d.breaks.total or '' }}</td>
+  <td class="num">{{ d.breaks.paid or '' }}</td>
+  <td class="num">{{ d.breaks.unpaid or '' }}</td>
+  <td class="num">{{ d.breaks.over or '' }}</td>
+  <td class="num">{{ d.overtime_minutes or '' }}</td>
+</tr>
+{% endfor %}
+</table>
+</div>
+<p class="muted">All times in your assigned timezone. Minutes are whole minutes. Detailed records are kept for 30 days.</p>
+{% endblock %}
