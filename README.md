@@ -184,6 +184,19 @@ Rules in short (details in `IMPLEMENTATION_PLAN.md`):
   same break's start/end) replaces the earlier approved one — the break instance is adjusted,
   never duplicated. The earlier request is marked *superseded* and the audit log records
   "correction #old: value → correction #new: value" with the admin, time and reason.
+* Device lock (optional, `DEVICE_LOCK_ENABLED=true` in `.env`, off by default): only devices an admin approved
+  can sign in. The first time someone signs in on a browser, the correct password creates a *pending device*
+  and nothing more ("waiting for admin approval"). Admin → Devices lists requests with Approve / Reject,
+  approved devices with **Revoke now** (ends that device's sessions at its next click) and a device log of
+  every registration, decision and allowed or blocked sign-in. Only admins can approve; each person can have
+  `MAX_DEVICES_PER_USER` (default 2) approved devices; deactivating a person revokes all their devices.
+  On HTTPS or `localhost` the browser holds a protected key that cannot be copied out; on plain-HTTP LAN
+  addresses browsers disable those keys, so a weaker browser secret is used (`DEVICE_ALLOW_SECRET_FALLBACK`).
+  This recognises an approved browser installation, not the hardware: clearing site data, another browser or
+  a private window is a new device that needs approval. Each address (LAN IP, `attendance.local`, the future
+  HTTPS name) is a separate device registration, because browsers keep data per address.
+  First admin device / recovery: sign in on the device, then at the server PC run
+  `python -m app.cli approve-device` (or `python -m app.cli devices` to list them).
 * Accidental clock-out: only an **admin** can put an employee back to Clocked in / Working, from the
   Dashboard or Attendance page ("Reopen shift"), while that same scheduled shift is still running, and
   only with a reason. The same work session is reopened (no duplicate clock-in); the original clock-out
