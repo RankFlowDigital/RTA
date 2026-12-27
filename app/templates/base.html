@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{% block title %}{{ app_name }}{% endblock %}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b3a6b'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M16 10v6l4 2.5' fill='none' stroke='%23c9a227' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css?v={{ static_v('style.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">
+    <span class="mark"><svg viewBox="0 0 32 32" width="18" height="18" aria-hidden="true"><circle cx="16" cy="16" r="10" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M16 9.5v6.5l4.5 2.8" fill="none" stroke="#c9a227" stroke-width="2.4" stroke-linecap="round"/></svg></span>
+    <span>{{ app_name }}{% if user %}<small>{{ 'Administration' if user.is_admin else 'Employee portal' }}</small>{% endif %}</span>
+  </a>
+  <nav>
+    {% if user %}
+      {% if user.is_admin %}
+        <a href="/admin" class="{{ 'active' if request.url.path == '/admin' }}">Dashboard</a>
+        <a href="/admin/employees" class="{{ 'active' if request.url.path.startswith('/admin/employees') }}">Employees</a>
+        <a href="/admin/attendance" class="{{ 'active' if request.url.path.startswith('/admin/attendance') }}">Attendance</a>
+        <a href="/admin/corrections" class="{{ 'active' if request.url.path.startswith('/admin/corrections') }}">Corrections</a>
+        <a href="/admin/payroll" class="{{ 'active' if request.url.path.startswith('/admin/payroll') and not request.url.path.startswith('/admin/payroll/payment-report') }}">Payroll</a>
+        <a href="/admin/payroll/payment-report" class="{{ 'active' if request.url.path.startswith('/admin/payroll/payment-report') }}">Payment report</a>
+        <a href="/admin/monthly" class="{{ 'active' if request.url.path.startswith('/admin/monthly') }}">Monthly</a>
+        <a href="/admin/exports" class="{{ 'active' if request.url.path.startswith('/admin/exports') }}">Exports</a>
+        <a href="/admin/audit" class="{{ 'active' if request.url.path.startswith('/admin/audit') }}">Audit log</a>
+        <a href="/admin/settings" class="{{ 'active' if request.url.path.startswith('/admin/settings') }}">Settings</a>
+      {% elif user.is_approved %}
+        <a href="/me" class="{{ 'active' if request.url.path == '/me' }}">Today</a>
+        <a href="/me/history" class="{{ 'active' if request.url.path.startswith('/me/history') }}">My history</a>
+        <a href="/me/corrections" class="{{ 'active' if request.url.path.startswith('/me/corrections') }}">Corrections</a>
+      {% endif %}
+      <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">Log out · {{ user.full_name }}</button></form>
+    {% endif %}
+  </nav>
+</header>
+<main class="{% block mainclass %}{% endblock %}">
+  {% if code_update_pending %}<div class="flash warn"><strong>Update waiting for a restart.</strong> The app's program files changed after it was started, so some pages may not work until you close the app window and run <code>run.bat</code> again.</div>{% endif %}
+  {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.message }}</div>{% endif %}
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer>{{ app_name }} · local network only · the server clock is the official time for every action</footer>
+{% block scripts %}{% endblock %}
+</body>
+</html>

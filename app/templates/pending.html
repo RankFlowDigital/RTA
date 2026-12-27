@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Pending approval · {{ app_name }}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<div class="card status-card">
+  <div style="margin:6px 0 10px"><span class="status-badge status-pending">Pending approval</span></div>
+  <p>Hi {{ user.full_name }}, your account has been submitted and is waiting for the admin to approve it.</p>
+  <p class="muted">You cannot clock in, clock out or see your dashboard until it is approved. Check back later or ask your admin.</p>
+  <form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn ghost" type="submit">Log out</button></form>
+</div>
+{% endblock %}

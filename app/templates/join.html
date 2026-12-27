@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Join · {{ app_name }}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<h1>Create your employee account</h1>
+{% if invalid %}
+<div class="card"><div class="flash error" style="margin:0">{{ invalid }}</div>
+  <p class="muted" style="margin-top:12px">Ask your admin for a new invite link. Links work once and expire after 24 hours.</p></div>
+{% else %}
+<div class="card">
+  {% if note %}<p class="muted">Invitation for: <strong>{{ note }}</strong></p>{% endif %}
+  <p class="muted">This link can be used once and expires {{ expires.strftime('%Y-%m-%d %H:%M') }} UTC. After you submit, your admin must approve the account before you can clock in.</p>
+  <form method="post" action="/join/{{ token }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Full name</label><input type="text" name="full_name" value="{{ full_name or '' }}" required autofocus>
+    <label>Preferred username</label><input type="text" name="username" value="{{ username or '' }}" required autocomplete="username" pattern="[A-Za-z0-9._-]{3,32}" title="3-32 letters, numbers, dots, dashes or underscores">
+    <label>Password (min 8 characters)</label><input type="password" name="password" required autocomplete="new-password">
+    <label>Confirm password</label><input type="password" name="password2" required autocomplete="new-password">
+    <div style="margin-top:14px"><button class="btn ok" type="submit" style="width:100%">Submit for approval</button></div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

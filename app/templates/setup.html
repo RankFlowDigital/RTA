@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}First-time setup · {{ app_name }}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<div class="auth-brand">
+  <div class="mark"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="10" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M16 9.5v6.5l4.5 2.8" fill="none" stroke="#c9a227" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+  <h1>First-time admin setup</h1>
+  <p>Create the first administrator account. This page disables itself afterwards.</p>
+</div>
+<div class="card">
+  <form method="post" action="/setup" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Full name</label><input type="text" name="full_name" required>
+    <label>Admin username</label><input type="text" name="username" required autocomplete="username">
+    <label>Password (min 8 characters)</label><input type="password" name="password" required autocomplete="new-password">
+    <label>Confirm password</label><input type="password" name="password2" required autocomplete="new-password">
+    <label>First or next payroll Friday (optional, can be set later)</label><input type="date" name="payroll_friday">
+    <div class="form-actions"><button class="btn ok block" type="submit">Create admin account</button></div>
+  </form>
+</div>
+{% endblock %}

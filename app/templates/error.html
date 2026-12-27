@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ status }} · {{ app_name }}{% endblock %}
+{% block mainclass %}narrow{% endblock %}
+{% block content %}
+<div class="card" style="text-align:center">
+  <div class="stat" style="display:inline-block;min-width:140px;text-align:left;margin-bottom:14px"><div class="label">Error</div><div class="value">{{ status }}</div></div>
+  <p style="font-size:15px">{{ detail }}</p>
+  {% if status == 404 %}<p class="muted">The page you asked for does not exist. If you just updated the app, restart <code>run.bat</code> so the new pages load.</p>{% endif %}
+  {% if trace %}<details style="text-align:left;margin:10px 0"><summary class="muted">Technical details (admin only)</summary><pre style="white-space:pre-wrap;font-size:12px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto">{{ trace }}</pre></details>{% endif %}
+  <div class="form-actions" style="justify-content:center"><a class="btn ghost" href="/">Back to my page</a></div>
+</div>
+{% endblock %}
