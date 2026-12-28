@@ -127,3 +127,20 @@ def test_office_network_unchanged(client, db, monkeypatch):
     db.commit()
     login(client, "alice", "password123")              # no Cloudflare headers: works exactly as before
     assert client.get("/me").status_code == 200
+
+
+def test_online_visitors_with_public_address(db, configured, keypair):
+    """Through the tunnel uvicorn reports the visitor's real (public) address. A valid Access token lets them in;
+    without Cloudflare headers a public address is still refused exactly as before."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    make_admin(db)
+    db.commit()
+    outside = TestClient(app, client=("93.184.216.34", 40000))
+    cf = {"cf-ray": "8f00000000000000-SIN", "cf-connecting-ip": "203.0.113.9"}
+    r = outside.get("/login", headers={**cf, "cf-access-jwt-assertion": make_token(keypair)})
+    assert r.status_code == 200 and "Sign in" in r.text
+    assert outside.get("/login", headers=cf).status_code == 403
+    assert outside.get("/login", headers={**cf, "cf-access-jwt-assertion": make_token(keypair, aud=["x"])}).status_code == 403
+    r = outside.get("/login")
+    assert r.status_code == 403 and "local network" in r.text
