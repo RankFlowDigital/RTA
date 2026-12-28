@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Join · {{ app_name }}{% endblock %}
 {% block mainclass %}narrow{% endblock %}
+{% block scripts %}{% if token %}<script src="/static/device.js?v=3"></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Create your employee account</h1>
 {% if invalid %}
@@ -10,12 +11,17 @@
 <div class="card">
   {% if note %}<p class="muted">Invitation for: <strong>{{ note }}</strong></p>{% endif %}
   <p class="muted">This link can be used once and expires {{ expires.strftime('%Y-%m-%d %H:%M') }} UTC. After you submit, your admin must approve the account before you can clock in.</p>
-  <form method="post" action="/join/{{ token }}" class="stack">
+  <form method="post" action="/join/{{ token }}" class="stack" id="join-form" data-challenge="/join/{{ token }}/challenge" data-device-optional="{{ '0' if device_lock else '1' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="device_pub" value=""><input type="hidden" name="device_sig" value=""><input type="hidden" name="device_secret" value="">
     <label>Full name</label><input type="text" name="full_name" value="{{ full_name or '' }}" required autofocus>
+    <label>Email{% if not email_required %} <span class="muted">(optional)</span>{% endif %}</label><input type="email" name="email" value="{{ email or '' }}" {{ 'required' if email_required }} autocomplete="email" placeholder="you@example.com">
+    {% if online %}<div class="muted">Use an email you can open on this device: away from the office you sign in to <strong>{{ online }}</strong> with a code sent to it.</div>{% endif %}
     <label>Preferred username</label><input type="text" name="username" value="{{ username or '' }}" required autocomplete="username" pattern="[A-Za-z0-9._-]{3,32}" title="3-32 letters, numbers, dots, dashes or underscores">
     <label>Password (min 8 characters)</label><input type="password" name="password" required autocomplete="new-password">
     <label>Confirm password</label><input type="password" name="password2" required autocomplete="new-password">
+    <label>Name this device <span class="muted">(optional)</span></label><input type="text" name="device_name" maxlength="60" placeholder="e.g. Maria's Android phone">
+    <p class="muted" id="device-note" style="margin:0">This phone or computer is registered with your account. Your admin approves the account and this device together; use the same device and browser to sign in later.</p>
     <div style="margin-top:14px"><button class="btn ok" type="submit" style="width:100%">Submit for approval</button></div>
   </form>
 </div>
