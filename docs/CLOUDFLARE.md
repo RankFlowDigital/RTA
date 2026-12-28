@@ -42,3 +42,17 @@ email or files. The service route points to `http://localhost:<PORT>` (7777 on t
 * Opening the tunnel without the login (for example with the Access application disabled) shows
   "Access denied" from RTA, not the RTA pages.
 * The office address (`http://<PC IP>:<PORT>`) still works on the office network.
+
+## Who can sign in online
+
+Admin → Employees → **Online access** lists the emails allowed through Cloudflare: active admins and
+employees with an email, people waiting for approval, and the email on any invite link that is still valid.
+Emails are added on each employee's Settings page (Profile → Email) or on the invite form. Deactivated or
+rejected people drop off the list.
+
+* Without an API token, copy the list into the Cloudflare policy by hand.
+* With `CF_API_TOKEN`, `CF_ACCOUNT_ID` and `CF_ACCESS_POLICY_ID` in `.env`, RTA updates the policy itself
+  whenever the list changes (only its email rules; other rules are kept). It refuses an update that would
+  leave no admin email. The token is created by the account owner in the Cloudflare dashboard
+  (My Profile → API Tokens → Custom token → Account · Access: Apps and Policies · Edit) and typed into `.env`
+  on the PC only.
