@@ -18,7 +18,7 @@ from ..models import (APPROVAL_APPROVED, APPROVAL_PENDING, APPROVAL_REJECTED, CO
                       EMPLOYMENT_TYPES, EXCEPTION_KINDS, OUTAGE_KINDS, PAY_BASES, PAYMENT_ROUTES, PAYOUT_FREQUENCIES, ROLE_ADMIN, ROLE_EMPLOYEE,
                       TIMEZONE_LABELS, BreakEvent, CorrectionRequest, DayException, Invite, Outage, PaymentReport, PayRate,
                       ScheduleVersion, User, WorkSession)
-from ..services import (absences, additional_work, attendance, devices, audit, corrections, deadline, exports, invites, mdns, overrides, payment_report, payroll,
+from ..services import (absences, additional_work, attendance, clear_dates, devices, audit, corrections, deadline, exports, invites, mdns, overrides, payment_report, payroll,
                         online_access, recovery, retention, system_log)
 from ..services import schedule as sched_svc
 from ..services.attendance import ActionError
@@ -1447,3 +1447,39 @@ def devices_action(device_id: int, action: str, request: Request, user: User = D
         db.rollback()
         flash(request, str(ex), "error")
     return _back(request, "/admin/devices")
+
+
+# ---------------------------------------------------------------- maintenance: clear a range of dates
+
+@router.get("/maintenance/clear-dates")
+def clear_dates_page(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
+                     start: str = "", end: str = "", stale: str = ""):
+    ctx = {"user": user, "start": start, "end": end, "stale": stale == "1", "preview": None, "error": None}
+    if start and end:
+        try:
+            ctx["preview"] = clear_dates.preview(db, parse_date(start), parse_date(end), stale == "1")
+        except (ValueError, clear_dates.ClearError) as ex:
+            ctx["error"] = str(ex) or "Invalid dates."
+    return render(request, "admin/clear_dates.html", ctx)
+
+
+@router.post("/maintenance/clear-dates", dependencies=[Depends(verify_csrf)])
+def clear_dates_submit(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
+                       start: str = Form(...), end: str = Form(...), stale: str = Form(""),
+                       holiday: str = Form(""), confirm: str = Form(""), reason: str = Form("")):
+    back = f"/admin/maintenance/clear-dates?start={start}&end={end}&stale={'1' if stale == '1' else ''}"
+    if confirm.strip() != "CLEAR":
+        flash(request, "Type CLEAR in capital letters to confirm.", "error")
+        return RedirectResponse(back, status_code=303)
+    try:
+        c = clear_dates.clear(db, user, parse_date(start), parse_date(end), holiday == "1", stale == "1", reason)
+        db.commit()
+        flash(request, f"Cleared {start} to {end}: {c['sessions'] + c['stale']} shift(s), {c['absences']} absence(s), "
+                       f"{c['corrections']} correction(s), {c['exceptions']} exception(s), {c['outages']} outage "
+                       f"record(s) removed" + (f"; {c['holidays_added']} employee-day(s) marked Holiday" if c['holidays_added'] else "")
+                       + f". Backup: {c['backup']}.")
+        return RedirectResponse("/admin/settings", status_code=303)
+    except (ValueError, clear_dates.ClearError) as ex:
+        db.rollback()
+        flash(request, str(ex) or "Invalid input.", "error")
+        return RedirectResponse(back, status_code=303)
