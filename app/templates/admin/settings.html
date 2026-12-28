@@ -42,6 +42,7 @@
   <div class="form-actions">
     <form method="post" action="/admin/settings/backup" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn" type="submit">Backup database now</button></form>
     <form method="post" action="/admin/settings/absence-check" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn ghost" type="submit">Run absence check</button></form>
+    <a class="btn ghost auto" href="/admin/maintenance/clear-dates">Clear dates…</a>
     <form method="post" action="/admin/settings/cleanup" class="auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn warn" type="submit" onclick="return confirm('Backup, finalize needed reports, then delete raw attendance older than the retention window?')">Run cleanup now</button></form>
   </div>
   <h3 id="outages">Power-outage recovery</h3>

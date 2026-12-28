@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Clear dates · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Clear dates</h1>
+<p class="muted"><a href="/admin/settings">&larr; Settings</a></p>
+<div class="card">
+  <p class="lede" style="margin-top:0">Removes every attendance record on the chosen dates for <strong>all employees</strong>: shifts and breaks, absences, correction requests, day exceptions and outage records. Payroll and payment reports, the audit log and the system log are not touched. A full backup is saved first. Dates inside a finalized payroll period cannot be cleared.</p>
+  <form method="get" action="/admin/maintenance/clear-dates" class="row">
+    <div><label>From</label><input type="date" name="start" value="{{ start }}" required></div>
+    <div><label>To</label><input type="date" name="end" value="{{ end }}" required></div>
+    <div class="auto" style="align-self:end"><label><input type="checkbox" name="stale" value="1" {{ 'checked' if stale }}> Also remove shifts still clocked in from before this range</label></div>
+    <div class="auto" style="align-self:end"><button class="btn" type="submit">Show what will be removed</button></div>
+  </form>
+</div>
+{% if preview %}
+<div class="card" style="border-color:#f3c6c6">
+  <h2 style="margin-top:0">{{ start }} to {{ end }} ({{ preview.days }} day{{ 's' if preview.days != 1 }})</h2>
+  {% if preview.finalized %}<div class="flash error" style="margin:0 0 10px">Inside a finalized payroll period ({{ preview.finalized[0][0] }} to {{ preview.finalized[0][1] }}): these dates cannot be cleared.</div>{% endif %}
+  <div class="table-wrap"><table>
+    <tr><td>Shifts (clock-ins)</td><td class="num">{{ preview.counts.sessions }}</td></tr>
+    <tr><td>Breaks</td><td class="num">{{ preview.counts.breaks }}</td></tr>
+    <tr><td>Absences</td><td class="num">{{ preview.counts.absences }}</td></tr>
+    <tr><td>Correction requests (any status)</td><td class="num">{{ preview.counts.corrections }}</td></tr>
+    <tr><td>Day exceptions</td><td class="num">{{ preview.counts.exceptions }}</td></tr>
+    <tr><td>Outage records</td><td class="num">{{ preview.counts.outages }}</td></tr>
+    {% if stale %}<tr><td>Open shifts from before the range</td><td class="num">{{ preview.counts.stale }}</td></tr>{% endif %}
+  </table></div>
+  {% if preview.worked %}<p><strong>Worked shifts that will be deleted (no hours or pay will remain for them):</strong> {% for n, d in preview.worked %}{{ n }} {{ d }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if stale and preview.stale %}<p><strong>Open shifts that will be deleted:</strong> {% for n, d in preview.stale %}{{ n }} (since {{ d }}){{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if not preview.finalized %}
+  <form method="post" action="/admin/maintenance/clear-dates" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="start" value="{{ start }}"><input type="hidden" name="end" value="{{ end }}"><input type="hidden" name="stale" value="{{ '1' if stale else '' }}">
+    <label><input type="checkbox" name="holiday" value="1" checked> Mark these days as <strong>Holiday</strong> for every active employee ({{ preview.holiday_rows }} employee-days), so nobody is marked absent again and nothing needs review</label>
+    <label>Reason (logged)</label><input type="text" name="reason" required placeholder="e.g. Clearing Dec 19-28 by owner's decision">
+    <label>Type <strong>CLEAR</strong> to confirm</label><input type="text" name="confirm" required autocomplete="off">
+    <div class="form-actions"><button class="btn bad" type="submit">Clear these dates</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
