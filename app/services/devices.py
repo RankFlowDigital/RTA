@@ -169,6 +169,35 @@ def check_login_device(db: Session, user: User, kind: str, fingerprint: str, pub
     return dev
 
 
+def register_at_join(db: Session, user: User, kind: str, fingerprint: str, public_key: str, name: str,
+                     user_agent: str, ip: str) -> Device:
+    """A new hire's device, sent with the invite form: recorded as pending, decided with the account."""
+    dev = Device(user_id=user.id, name=(name.strip() or describe_agent(user_agent))[:128], kind=kind,
+                 public_key=public_key, fingerprint=fingerprint, status=DEVICE_PENDING,
+                 user_agent=(user_agent or "")[:512], created_at=to_db(now_utc()), created_ip=ip)
+    db.add(dev)
+    db.flush()
+    log(db, "registration_requested", user.id, dev.id, user.username, ip, f"{dev.name} · {dev.kind} · invite")
+    return dev
+
+
+def pending_for_user(db: Session, user_id: int) -> list[Device]:
+    return list(db.execute(select(Device).where(Device.user_id == user_id, Device.status == DEVICE_PENDING)
+                           .order_by(Device.id)).scalars())
+
+
+def approve_pending_for_user(db: Session, user_id: int, actor: str, ip: str = "") -> int:
+    """Approve the devices a person registered while signing up (up to the per-person limit)."""
+    n = 0
+    for dev in pending_for_user(db, user_id):
+        try:
+            approve(db, dev, actor, ip=ip)
+            n += 1
+        except DeviceError:
+            break
+    return n
+
+
 def start_session(db: Session, user: User, device: Device, ip: str) -> str:
     """Create the server-side session; returns the token to keep in the signed cookie."""
     token = secrets.token_urlsafe(32)
