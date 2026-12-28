@@ -12,7 +12,7 @@ from ..auth import (get_current_user, hash_password, login_user, logout_user, va
 from ..config import settings
 from ..database import get_db
 from ..models import ROLE_ADMIN, User
-from ..services import devices, invites, payroll
+from ..services import devices, invites, online_access, payroll
 from ..services.attendance import ActionError
 from ..services.timeutil import from_db, now_utc, to_db
 from ..templating import flash, render
@@ -41,6 +41,12 @@ def _landing(user: User) -> str:
 
 # --- employee invite link -------------------------------------------------
 
+def _join_ctx(token: str, inv, **extra) -> dict:
+    return {"user": None, "token": token, "note": inv.note, "expires": from_db(inv.expires_at),
+            "email": inv.email or "", "email_required": bool(settings.PUBLIC_BASE_URL),
+            "online": settings.PUBLIC_BASE_URL, "device_lock": settings.DEVICE_LOCK_ENABLED, **extra}
+
+
 @router.get("/join/{token}")
 def join_page(token: str, request: Request, db: Session = Depends(get_db)):
     inv = invites.get_invite(db, token)
@@ -49,30 +55,67 @@ def join_page(token: str, request: Request, db: Session = Depends(get_db)):
         msg = {"used": "This invite link has already been used.", "expired": "This invite link has expired.",
                "revoked": "This invite link was cancelled.", "missing": "This invite link is not valid."}[status]
         return render(request, "join.html", {"user": None, "invalid": msg}, status_code=410 if inv else 404)
-    return render(request, "join.html", {"user": None, "token": token, "note": inv.note,
-                                         "expires": from_db(inv.expires_at)})
+    return render(request, "join.html", _join_ctx(token, inv))
+
+
+@router.get("/join/{token}/challenge")
+def join_challenge(token: str, request: Request, db: Session = Depends(get_db)):
+    """One-time challenge for registering the new hire's device on the invite page (valid links only)."""
+    if invites.invite_status(invites.get_invite(db, token)) != "valid":
+        return JSONResponse({"error": "invalid invite"}, status_code=404)
+    return JSONResponse({"nonce": devices.new_challenge(request.session)}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/join/{token}", dependencies=[Depends(verify_csrf)])
-def join_submit(token: str, request: Request, db: Session = Depends(get_db), full_name: str = Form(...),
-                username: str = Form(...), password: str = Form(...), password2: str = Form(...)):
+async def join_submit(token: str, request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    full_name, username = form.get("full_name", ""), form.get("username", "")
+    password, password2, email = form.get("password", ""), form.get("password2", ""), form.get("email", "")
     inv = invites.get_invite(db, token)
+    ip = devices.client_ip(request)
     try:
         if password != password2:
             raise ActionError("Passwords do not match.")
+        try:
+            email = online_access.normalize_email(email)
+        except online_access.EmailError as ex:
+            raise ActionError(str(ex)) from None
+        if not email and settings.PUBLIC_BASE_URL and invites.invite_status(inv) == "valid" and not inv.email:
+            raise ActionError("Please enter your email address. You will use it to sign in from outside the office.")
+        # The device this person signs up on, recorded for the admin to approve together with the account.
+        cred = None
+        if form.get("device_pub") or form.get("device_secret"):
+            try:
+                cred = devices.credential_from_form(request.session, username, form)
+            except devices.DeviceError as ex:
+                if settings.DEVICE_LOCK_ENABLED:
+                    raise ActionError(str(ex)) from None
+        elif settings.DEVICE_LOCK_ENABLED:
+            raise ActionError("This browser could not identify the device. Turn off private browsing, allow site "
+                              "data, and use an up-to-date browser.")
         u = invites.accept_invite(db, inv, full_name, username, password)
+        if email:
+            try:
+                online_access.set_user_email(db, u, email)
+            except online_access.EmailError as ex:
+                raise ActionError(str(ex)) from None
+        if cred:
+            devices.register_at_join(db, u, cred[0], cred[1], cred[2], form.get("device_name", ""),
+                                     request.headers.get("user-agent", ""), ip)
         db.commit()
     except ActionError as e:
         db.rollback()
         status = invites.invite_status(inv)
         if status != "valid":
             return render(request, "join.html", {"user": None, "invalid": str(e)}, status_code=410)
-        return render(request, "join.html", {"user": None, "token": token, "note": inv.note,
-                                             "expires": from_db(inv.expires_at), "error": str(e),
-                                             "full_name": full_name, "username": username}, status_code=400)
+        return render(request, "join.html", _join_ctx(token, inv, error=str(e), full_name=full_name,
+                                                      username=username, email=email or inv.email or ""),
+                      status_code=400)
+    if online_access.sync_configured() and u.email:
+        online_access.sync(db)               # lets this new email through Cloudflare to see the pending page
+        db.commit()
     if settings.DEVICE_LOCK_ENABLED:
-        # The new account still has to sign in once so this device is registered for admin approval.
-        flash(request, "Account created. Sign in now so this device can be registered for approval.")
+        flash(request, "Account created. Your admin will approve your account and this device; then sign in here.")
         return RedirectResponse("/login", status_code=303)
     login_user(request, u)
     return RedirectResponse("/pending", status_code=303)

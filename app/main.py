@@ -30,6 +30,10 @@ def _is_private(ip: str) -> bool:
     return addr.is_private or addr.is_loopback or addr.is_link_local
 
 
+# Paths reachable through Cloudflare without an Access sign-in (see docs/CLOUDFLARE.md, "Invite links").
+PUBLIC_PATHS = ("/join/", "/static/")
+
+
 def create_app() -> FastAPI:
     settings.ensure_dirs()
     init_db()
@@ -37,7 +41,12 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def private_network_only(request: Request, call_next):
-        if cf_access.via_cloudflare(request.headers):
+        path = request.url.path
+        if cf_access.via_cloudflare(request.headers) and path.startswith(PUBLIC_PATHS):
+            # Invite pages and static files: a new hire has no Cloudflare sign-in yet. Cloudflare lets these
+            # paths through (Bypass policy); the private, single-use invite token protects the page itself.
+            pass
+        elif cf_access.via_cloudflare(request.headers):
             # Came in through Cloudflare (Tunnel). The visitor's address is a public one (uvicorn applies the
             # tunnel's X-Forwarded-For), so the office-network check cannot apply: a valid Cloudflare Access
             # token is required instead. Without one (or when Access is not configured) it is refused.

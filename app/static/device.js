@@ -63,13 +63,15 @@
     strong: strong,
     /* Is this browser already holding a device credential? (used to show the "name this device" box) */
     isNew: function () { return (strong ? keyPair() : secret()).then(function (r) { return r.isNew; }); },
-    /* Fill the hidden form fields with the device proof for this username. */
+    /* Fill the hidden form fields with the device proof for this username. The challenge comes from the
+       sign-in page, or from the invite link itself on the join page (data-challenge on the form). */
     prove: function (form, username) {
+      var challengeUrl = form.getAttribute('data-challenge') || '/login/challenge';
       if (!strong) {
         return secret().then(function (r) { form.elements.device_secret.value = r.secret; });
       }
       return keyPair().then(function (r) {
-        return fetch('/login/challenge', { credentials: 'same-origin', cache: 'no-store' })
+        return fetch(challengeUrl, { credentials: 'same-origin', cache: 'no-store' })
           .then(function (res) { if (!res.ok) throw new Error('challenge'); return res.json(); })
           .then(function (data) {
             var msg = new TextEncoder().encode('rta-login:' + data.nonce + ':' + username.trim().toLowerCase());
@@ -86,17 +88,19 @@
     }
   };
 
-  /* Wire up the sign-in form. */
+  /* Wire up the sign-in form, or the invite (join) form. */
   document.addEventListener('DOMContentLoaded', function () {
-    var form = document.getElementById('login-form');
+    var form = document.getElementById('login-form') || document.getElementById('join-form');
     if (!form) return;
+    var optional = form.getAttribute('data-device-optional') === '1';
     var note = document.getElementById('device-note');
     if (!window.indexedDB) {
       if (note) note.textContent = 'This browser cannot store a device credential (private browsing?). Use a normal window.';
-      return;
+      if (!optional) return;
     }
+    var isJoin = form.id === 'join-form';
     window.RTADevice.isNew().then(function () {
-      if (note) note.textContent = strong ? 'This device signs in with a protected browser key.'
+      if (note && !isJoin) note.textContent = strong ? 'This device signs in with a protected browser key.'
         : 'Plain HTTP address: this device signs in with a browser secret (weaker than the HTTPS address).';
     }).catch(function () {
       if (note) note.textContent = 'This browser cannot store a device credential. Allow site data and use a normal window.';
@@ -111,6 +115,7 @@
         sending = true;
         form.submit();
       }).catch(function () {
+        if (optional) { sending = true; form.submit(); return; }   /* join still works; device registers at sign-in */
         if (btn) btn.disabled = false;
         if (note) note.textContent = 'This device could not prepare its sign-in proof. Reload the page and try again.';
       });

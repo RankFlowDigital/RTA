@@ -56,3 +56,18 @@ rejected people drop off the list.
   leave no admin email. The token is created by the account owner in the Cloudflare dashboard
   (My Profile → API Tokens → Custom token → Account · Access: Apps and Policies · Edit) and typed into `.env`
   on the PC only.
+
+## Invite links (new hires)
+
+A new hire has no Cloudflare sign-in yet, so invite pages are reachable without one:
+
+* Cloudflare: a second Access application for `<hostname>/join` and `<hostname>/static` with a **Bypass**
+  policy (Everyone). Every other path stays behind the normal sign-in.
+* RTA: requests through Cloudflare to `/join/…` and `/static/…` skip the Access-token check
+  (`PUBLIC_PATHS` in `app/main.py`); everything else still requires it. The invite page itself is protected by
+  its private token (single use, 24 hours).
+
+On the invite page the person enters name, email, username and password; the browser registers the device
+(a protected key on HTTPS). The account is pending; approving it in Admin → Employees also approves that device,
+and rejecting it rejects the device. With automatic Cloudflare update on, the new email is added at sign-up so the
+person can sign in online straight away and see the "waiting for approval" page.

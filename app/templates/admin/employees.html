@@ -6,11 +6,13 @@
 {% if pending %}
 <div class="card" style="border-color:#f6dfae;background:#fffaf0">
   <h2 style="margin-top:0">Waiting for approval ({{ pending|length }})</h2>
-  <p class="muted">These people signed up through an invite link. They cannot clock in until you approve them and set their schedule and pay.</p>
+  <p class="muted">These people signed up through an invite link. They cannot clock in until you approve them and set their schedule and pay. Approving the account also approves the device they signed up on; rejecting it rejects the device.</p>
   <div class="table-wrap"><table>
-  <tr><th>Name</th><th>Username</th><th>Submitted (UTC)</th><th>Actions</th></tr>
+  <tr><th>Name</th><th>Username</th><th>Email</th><th>Device</th><th>Submitted (UTC)</th><th>Actions</th></tr>
   {% for p in pending %}
-  <tr><td>{{ p.full_name }}</td><td>{{ p.username }}</td><td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+  <tr><td>{{ p.full_name }}</td><td>{{ p.username }}</td><td>{{ p.email or '—' }}</td>
+    <td>{% for d in pending_devices.get(p.id, []) %}<span class="pill info" title="Approved together with the account">{{ d.name }}</span> {% else %}<span class="muted">none yet</span>{% endfor %}</td>
+    <td>{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
     <td><a class="btn small ok" href="/admin/employees/{{ p.id }}/settings">Review &amp; approve</a>
       <form class="inline-form" method="post" action="/admin/employees/{{ p.id }}/reject" onsubmit="return confirm('Reject this account? They will not be able to log in.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="btn small bad" type="submit">Reject</button></form></td></tr>
@@ -21,10 +23,10 @@
 
 <div class="card" id="invites">
   <h2 style="margin-top:0">Invite an employee</h2>
-  <p class="lede" style="margin-top:0">Creates a private link the employee opens on their own phone or computer ({{ 'from anywhere, through ' ~ online.public if online.public else 'same Wi-Fi' }}) to enter their name, username and password. Each link works <strong>once</strong> and expires after <strong>24 hours</strong>. The account stays <em>Pending approval</em> until you approve it.</p>
+  <p class="lede" style="margin-top:0">Creates a private link the employee opens on their own phone or computer ({{ 'from anywhere, through ' ~ online.public if online.public else 'same Wi-Fi' }}) to enter their name, {{ 'email, ' if online.public }}username and password; the device they use is registered for your approval. Each link works <strong>once</strong> and expires after <strong>24 hours</strong>. The account stays <em>Pending approval</em> until you approve it.</p>
   <form method="post" action="/admin/invites/create" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div><label class="muted">Who is this for? (optional note)</label><input type="text" name="note" placeholder="e.g. Maria Santos"></div>
-    <div><label class="muted">Their email (for the online sign-in)</label><input type="email" name="email" placeholder="name@example.com"></div>
+    <div><label class="muted">Their email (optional, they can enter it)</label><input type="email" name="email" placeholder="name@example.com"></div>
     <div class="auto"><button class="btn ok" type="submit">Create invite link</button></div>
   </form>
   {% if new_invite %}
@@ -32,7 +34,7 @@
     <strong>New invite link — copy and send it to the employee:</strong>
     <div class="row" style="margin-top:6px"><input type="text" id="invite-url" value="{{ invite_base }}/join/{{ new_invite }}" readonly onclick="this.select()">
       <button class="btn auto" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('invite-url').value);this.textContent='Copied'">Copy</button></div>
-    {% if online.public %}<div class="muted" style="margin-top:4px">The link uses the online address, so it works from anywhere. The person must sign in to Cloudflare with the email on the invite{{ '' if online.sync else ' (add it to the Cloudflare allow-list first, see Online access below)' }}.</div>
+    {% if online.public %}<div class="muted" style="margin-top:4px">The link uses the online address, so it works from anywhere. On the invite page the person enters their name, email, username and password, and the phone or computer they use is registered. You then approve the account and that device together{{ '; their email is added to Cloudflare automatically' if online.sync else '' }}.</div>
     {% else %}<div class="muted" style="margin-top:4px">The link uses this PC's LAN address so it works from employee devices. If your PC's IP changes, create a new link.</div>{% endif %}
   </div>
   {% endif %}
