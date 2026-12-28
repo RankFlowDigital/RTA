@@ -129,7 +129,8 @@ def employees(request: Request, user: User = Depends(require_admin), db: Session
     names = {u.id: u.full_name for u in db.execute(select(User)).scalars()}
     return render(request, "admin/employees.html", {
         "user": user, "employees": emps, "info": info, "today": _today(now).isoformat(),
-        "pending": sched_svc.pending_employees(db), "invites": inv_rows, "invite_base": _invite_base(request),
+        "pending": sched_svc.pending_employees(db), "invites": inv_rows,
+        "pending_devices": {p.id: devices.pending_for_user(db, p.id) for p in sched_svc.pending_employees(db)}, "invite_base": _invite_base(request),
         "names": names, "currencies": CURRENCIES, "tz_labels": TIMEZONE_LABELS,
         "new_invite": request.session.pop("new_invite", None), "default_schedule": sched_svc.get_default_schedule(db),
         "online": {"emails": online_access.allowed_emails(db), "missing": online_access.missing_email(db),
@@ -235,6 +236,7 @@ async def employee_approve(emp_id: int, request: Request, user: User = Depends(r
         e.approval_status, e.is_active = APPROVAL_APPROVED, True
         audit.record(db, user, e, "user", e.id, "approval_status", "pending", "approved",
                      form.get("reason") or "Account approved")
+        dev_ok = devices.approve_pending_for_user(db, e.id, user.full_name, devices.client_ip(request))
         if use_default:
             audit.record(db, user, e, "schedule_version", None, "schedule", "", "follows global default schedule",
                          "Set at approval")
@@ -245,7 +247,8 @@ async def employee_approve(emp_id: int, request: Request, user: User = Depends(r
         audit.record(db, user, e, "pay_rate", pr.id, "rate", "", f"from {eff}: {pr.pay_type} {pr.currency} {pr.rate}",
                      "Set at approval")
         db.commit()
-        flash(request, f"{e.full_name} approved. They can now log in and clock in.")
+        flash(request, f"{e.full_name} approved. They can now log in and clock in."
+                       + (f" {dev_ok} device(s) approved with the account." if dev_ok else ""))
         _sync_online_access(request, db)
     except (ValueError, InvalidOperation) as ex:
         db.rollback()
@@ -262,6 +265,8 @@ def employee_reject(emp_id: int, request: Request, user: User = Depends(require_
         return RedirectResponse("/admin/employees", status_code=303)
     e.approval_status, e.is_active = APPROVAL_REJECTED, False
     audit.record(db, user, e, "user", e.id, "approval_status", "pending", "rejected", reason or "Account rejected")
+    for dev in devices.pending_for_user(db, e.id):
+        devices.reject(db, dev, user.full_name, "account rejected", devices.client_ip(request))
     db.commit()
     flash(request, f"{e.full_name} rejected; they can no longer log in.")
     _sync_online_access(request, db)
