@@ -38,6 +38,16 @@ TOUCH_EVERY_SECONDS = 60
 SERVER_CONSOLE = "server console"
 
 
+OTHER_DEVICE_MESSAGE = "Your account is already linked to a registered device. Please log in using that device."
+
+
+def limit_for(user: User | None) -> int:
+    """Approved devices allowed at the same time: one for employees, MAX_DEVICES_PER_USER for admins."""
+    if user is not None and user.role == "admin":
+        return settings.MAX_DEVICES_PER_USER
+    return max(1, settings.EMPLOYEE_MAX_DEVICES)
+
+
 class DeviceError(Exception):
     """A device check failed; the message is safe to show on the login page."""
 
@@ -146,6 +156,13 @@ def check_login_device(db: Session, user: User, kind: str, fingerprint: str, pub
     """Called after the password was verified. Returns the approved device, or raises DeviceError (after
     recording a pending registration for a new device)."""
     dev = db.execute(select(Device).where(Device.user_id == user.id, Device.fingerprint == fingerprint)).scalar_one_or_none()
+    if (dev is None or dev.status == DEVICE_PENDING) and not user.is_admin \
+            and approved_count(db, user.id) >= limit_for(user):
+        # An employee already has their registered device: another device is refused outright, with no new
+        # request. To switch devices the admin removes the old one first (Admin -> Devices).
+        log(db, "login_blocked_other_device", user.id, dev.id if dev else None, user.username, ip,
+            "already has a registered device")
+        raise DeviceError(OTHER_DEVICE_MESSAGE)
     if dev is None:
         pending = db.execute(select(func.count()).select_from(Device).where(
             Device.user_id == user.id, Device.status == DEVICE_PENDING)).scalar_one()
@@ -257,14 +274,23 @@ def approved_count(db: Session, user_id: int, exclude: int | None = None) -> int
 def approve(db: Session, device: Device, actor: str, name: str = "", ip: str = "") -> None:
     if device.status == DEVICE_APPROVED:
         raise DeviceError("That device is already approved.")
-    if approved_count(db, device.user_id, exclude=device.id) >= settings.MAX_DEVICES_PER_USER:
-        raise DeviceError(f"This person already has {settings.MAX_DEVICES_PER_USER} approved device(s). "
-                          "Revoke one first.")
+    owner = db.get(User, device.user_id)
+    limit = limit_for(owner)
+    if approved_count(db, device.user_id, exclude=device.id) >= limit:
+        raise DeviceError("This person already has a registered device. Remove it first, then approve the new one."
+                          if limit == 1 else f"This person already has {limit} approved devices. Remove one first.")
     old = device.status
     device.status, device.decided_at, device.decided_by = DEVICE_APPROVED, to_db(now_utc()), actor
     if name.strip():
         device.name = name.strip()[:128]
     log(db, "approved", device.user_id, device.id, actor, ip, f"was {old}")
+    if approved_count(db, device.user_id) >= limit:
+        # The person is at their limit: any other request still waiting is closed, so nothing is left to review.
+        for other in pending_for_user(db, device.user_id):
+            if other.id != device.id:
+                other.status, other.decided_at, other.decided_by = DEVICE_REJECTED, to_db(now_utc()), actor
+                other.note = "another device was approved"
+                log(db, "rejected", other.user_id, other.id, actor, ip, "another device was approved")
 
 
 def reject(db: Session, device: Device, actor: str, reason: str = "", ip: str = "") -> None:
