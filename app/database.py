@@ -55,6 +55,8 @@ _ADDED_COLUMNS = [
     ("outages", "user_id", "INTEGER"),
     ("outages", "note", "TEXT NOT NULL DEFAULT ''"),
     ("outages", "recorded_by", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("users", "email", "VARCHAR(254)"),
+    ("invites", "email", "VARCHAR(254) NOT NULL DEFAULT ''"),
 ]
 
 

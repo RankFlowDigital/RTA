@@ -30,7 +30,9 @@
       <div class="muted">Also works by IP: {% for ip in mdns.ips %}http://{{ ip }}:{{ mdns.port }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}. The name follows this PC even when the router changes its IP.</div></td></tr>
     <tr><td>Server timezone</td><td>{{ settings.SERVER_TIMEZONE }}</td></tr>
     <tr><td>Listening on</td><td>{{ settings.HOST }}:{{ settings.PORT }}</td></tr>
-    <tr><td>Private network only</td><td>{{ 'yes' if settings.PRIVATE_NETWORK_ONLY else 'no' }}</td></tr>
+    <tr><td>Private network only</td><td>{{ 'yes' if settings.PRIVATE_NETWORK_ONLY else 'no' }}{% if settings.PUBLIC_BASE_URL %} <span class="muted">(office network; online visitors must pass the Cloudflare sign-in instead)</span>{% endif %}</td></tr>
+    <tr><td>Online address</td><td>{% if settings.PUBLIC_BASE_URL %}<a href="{{ settings.PUBLIC_BASE_URL }}">{{ settings.PUBLIC_BASE_URL }}</a> · invite links use it · <a href="/admin/employees#online-access">who can sign in</a>{% else %}<span class="muted">not set (PUBLIC_BASE_URL in .env)</span>{% endif %}</td></tr>
+    <tr><td>Device lock</td><td>{{ 'on' if settings.DEVICE_LOCK_ENABLED else 'off' }} · <a href="/admin/devices">Devices</a></td></tr>
     <tr><td>Retention</td><td>{{ settings.RETENTION_DAYS }} days, daily at {{ '%02d:05'|format(settings.RETENTION_HOUR) }}</td></tr>
     <tr><td>Absence check</td><td>every {{ settings.ABSENCE_CHECK_MINUTES }} min</td></tr>
     <tr><td>Database</td><td><code>{{ settings.DATABASE_PATH }}</code></td></tr>

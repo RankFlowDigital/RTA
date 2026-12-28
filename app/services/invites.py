@@ -76,6 +76,8 @@ def accept_invite(db: Session, inv: Invite, full_name: str, username: str, passw
         raise ActionError("That username is already taken. Please choose another.")
     u = User(username=username, full_name=full_name, role=ROLE_EMPLOYEE, password_hash=hash_password(password),
              is_active=True, approval_status=APPROVAL_PENDING, created_at=to_db(now))
+    if inv.email and not db.execute(select(User.id).where(User.email == inv.email)).first():
+        u.email = inv.email                       # the online sign-in email the admin put on the invite
     db.add(u)
     db.flush()
     inv.used_at, inv.used_by_id = to_db(now), u.id

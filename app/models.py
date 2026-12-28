@@ -49,6 +49,8 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     approval_status: Mapped[str] = mapped_column(String(16), nullable=False, default=APPROVAL_APPROVED)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # Email used for the online (Cloudflare) sign-in; optional and never shown to other employees.
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
 
     schedules: Mapped[list["ScheduleVersion"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     rates: Mapped[list["PayRate"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -74,6 +76,7 @@ class Invite(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     used_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False, default="")  # new hire's online sign-in email
 
 
 class ScheduleVersion(Base):

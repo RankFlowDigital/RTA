@@ -63,6 +63,15 @@ class Settings:
     # Set false once RTA is reached only over HTTPS (Cloudflare) or localhost.
     DEVICE_ALLOW_SECRET_FALLBACK: bool = _bool("DEVICE_ALLOW_SECRET_FALLBACK", True)
 
+    # Online address employees use (e.g. https://track.example.com). When set, invite links use it so they
+    # work from anywhere; when empty, invite links use this PC's office (LAN) address as before.
+    PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    # Optional: keep the Cloudflare Access allow-list in step with employee emails (services/online_access.py).
+    # The API token needs only "Access: Apps and Policies - Edit" on this account. All three must be set.
+    CF_API_TOKEN: str = os.getenv("CF_API_TOKEN", "").strip()
+    CF_ACCOUNT_ID: str = os.getenv("CF_ACCOUNT_ID", "").strip()
+    CF_ACCESS_POLICY_ID: str = os.getenv("CF_ACCESS_POLICY_ID", "").strip()
+
     SUPPORTED_TIMEZONES = ["Asia/Manila", "America/Los_Angeles"]
 
     def ensure_dirs(self) -> None:

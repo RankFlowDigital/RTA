@@ -15,11 +15,11 @@ from ..auth import hash_password, require_admin, validate_password_strength, ver
 from ..config import settings
 from ..database import get_db
 from ..models import (APPROVAL_APPROVED, APPROVAL_PENDING, APPROVAL_REJECTED, CORRECTION_KINDS, CURRENCIES,
-                      EMPLOYMENT_TYPES, EXCEPTION_KINDS, OUTAGE_KINDS, PAY_BASES, PAYMENT_ROUTES, PAYOUT_FREQUENCIES, ROLE_EMPLOYEE,
+                      EMPLOYMENT_TYPES, EXCEPTION_KINDS, OUTAGE_KINDS, PAY_BASES, PAYMENT_ROUTES, PAYOUT_FREQUENCIES, ROLE_ADMIN, ROLE_EMPLOYEE,
                       TIMEZONE_LABELS, BreakEvent, CorrectionRequest, DayException, Invite, Outage, PaymentReport, PayRate,
                       ScheduleVersion, User, WorkSession)
 from ..services import (absences, additional_work, attendance, devices, audit, corrections, deadline, exports, invites, mdns, overrides, payment_report, payroll,
-                        recovery, retention, system_log)
+                        online_access, recovery, retention, system_log)
 from ..services import schedule as sched_svc
 from ..services.attendance import ActionError
 from ..services.timeutil import (from_db, local_date, local_datetime, now_utc, parse_date, parse_time, to_db,
@@ -44,7 +44,10 @@ def _emp(db: Session, emp_id: int) -> User:
 
 
 def _invite_base(request: Request) -> str:
-    """Base URL employees on the LAN can reach. Prefer the LAN IP when the admin is on localhost."""
+    """Base URL for invite links: the online address when PUBLIC_BASE_URL is set, otherwise the address of the
+    page the admin is on (the LAN IP instead of localhost, so it works from employee devices)."""
+    if settings.PUBLIC_BASE_URL:
+        return settings.PUBLIC_BASE_URL
     host = request.url.hostname or "localhost"
     port = request.url.port or (443 if request.url.scheme == "https" else 80)
     if host in ("localhost", "127.0.0.1", "::1"):
@@ -53,6 +56,17 @@ def _invite_base(request: Request) -> str:
             host = ip
     default_port = 443 if request.url.scheme == "https" else 80
     return f"{request.url.scheme}://{host}" + ("" if port == default_port else f":{port}")
+
+
+def _sync_online_access(request: Request, db: Session) -> None:
+    """After a change to who may sign in, update the Cloudflare allow-list (only when configured in .env).
+    A failed update never undoes the change in RTA; the admin sees a warning and can press 'Update now'."""
+    if not online_access.sync_configured():
+        return
+    ok, msg = online_access.sync(db)
+    db.commit()
+    if not ok:
+        flash(request, f"Online access list not updated: {msg}", "error")
 
 
 def _back(request: Request, default: str) -> RedirectResponse:
@@ -117,19 +131,63 @@ def employees(request: Request, user: User = Depends(require_admin), db: Session
         "user": user, "employees": emps, "info": info, "today": _today(now).isoformat(),
         "pending": sched_svc.pending_employees(db), "invites": inv_rows, "invite_base": _invite_base(request),
         "names": names, "currencies": CURRENCIES, "tz_labels": TIMEZONE_LABELS,
-        "new_invite": request.session.pop("new_invite", None), "default_schedule": sched_svc.get_default_schedule(db)})
+        "new_invite": request.session.pop("new_invite", None), "default_schedule": sched_svc.get_default_schedule(db),
+        "online": {"emails": online_access.allowed_emails(db), "missing": online_access.missing_email(db),
+                   "admins": list(db.execute(select(User).where(User.role == ROLE_ADMIN).order_by(User.id)).scalars()),
+                   "sync": online_access.sync_configured(), "status": online_access.last_status(db),
+                   "public": settings.PUBLIC_BASE_URL}})
+
+
+@router.post("/online-access/admin-email", dependencies=[Depends(verify_csrf)])
+def online_admin_email(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
+                       admin_id: int = Form(...), email: str = Form("")):
+    a = db.get(User, admin_id)
+    if a is None or a.role != ROLE_ADMIN:
+        raise HTTPException(404, "Admin not found.")
+    old = a.email or ""
+    try:
+        if online_access.set_user_email(db, a, email):
+            audit.record(db, user, None, "user", a.id, "email", old, a.email or "", "Online sign-in email (admin)")
+        db.commit()
+        flash(request, "Admin email saved.")
+        _sync_online_access(request, db)
+    except online_access.EmailError as ex:
+        db.rollback()
+        flash(request, str(ex), "error")
+    return RedirectResponse("/admin/employees#online-access", status_code=303)
+
+
+@router.post("/online-access/sync", dependencies=[Depends(verify_csrf)])
+def online_sync(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    if not online_access.sync_configured():
+        flash(request, "Automatic Cloudflare update is not set up yet (CF_API_TOKEN, CF_ACCOUNT_ID, "
+                       "CF_ACCESS_POLICY_ID in .env).", "error")
+    else:
+        ok, msg = online_access.sync(db)
+        db.commit()
+        flash(request, msg, "ok" if ok else "error")
+    return RedirectResponse("/admin/employees#online-access", status_code=303)
 
 
 # ---------------------------------------------------------------- invites & approval
 
 @router.post("/invites/create", dependencies=[Depends(verify_csrf)])
 def invite_create(request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
-                  note: str = Form("")):
+                  note: str = Form(""), email: str = Form("")):
+    try:
+        em = online_access.normalize_email(email)
+    except online_access.EmailError as ex:
+        flash(request, str(ex), "error")
+        return RedirectResponse("/admin/employees#invites", status_code=303)
     inv = invites.create_invite(db, user, note)
-    audit.record(db, user, None, "invite", inv.id, "create", "", f"invite for '{inv.note}' (24h)", "Invite link created")
+    inv.email = em
+    audit.record(db, user, None, "invite", inv.id, "create", "", f"invite for '{inv.note}' (24h)"
+                 + (f" email {em}" if em else ""), "Invite link created")
     db.commit()
     request.session["new_invite"] = inv.token
     flash(request, "Invite link created. Copy it and send it to the employee; it expires in 24 hours.")
+    if em:
+        _sync_online_access(request, db)
     return RedirectResponse("/admin/employees#invites", status_code=303)
 
 
@@ -142,6 +200,8 @@ def invite_revoke(inv_id: int, request: Request, user: User = Depends(require_ad
     audit.record(db, user, None, "invite", inv.id, "revoked", "", "true", "Invite link cancelled")
     db.commit()
     flash(request, "Invite link cancelled.")
+    if inv.email:
+        _sync_online_access(request, db)
     return RedirectResponse("/admin/employees#invites", status_code=303)
 
 
@@ -186,6 +246,7 @@ async def employee_approve(emp_id: int, request: Request, user: User = Depends(r
                      "Set at approval")
         db.commit()
         flash(request, f"{e.full_name} approved. They can now log in and clock in.")
+        _sync_online_access(request, db)
     except (ValueError, InvalidOperation) as ex:
         db.rollback()
         flash(request, str(ex) or "Invalid input.", "error")
@@ -203,6 +264,7 @@ def employee_reject(emp_id: int, request: Request, user: User = Depends(require_
     audit.record(db, user, e, "user", e.id, "approval_status", "pending", "rejected", reason or "Account rejected")
     db.commit()
     flash(request, f"{e.full_name} rejected; they can no longer log in.")
+    _sync_online_access(request, db)
     return RedirectResponse("/admin/employees", status_code=303)
 
 
@@ -211,9 +273,14 @@ def employee_create(request: Request, user: User = Depends(require_admin), db: S
                     full_name: str = Form(...), username: str = Form(...), password: str = Form(...),
                     timezone: str = Form("Asia/Manila"), start_time: str = Form("09:00"), end_time: str = Form("17:30"),
                     pay_type: str = Form("daily"), currency: str = Form("PHP"), rate: str = Form("0"),
-                    effective_from: str = Form(""), use_default_schedule: str = Form("")):
+                    effective_from: str = Form(""), use_default_schedule: str = Form(""), email: str = Form("")):
     username = username.strip().lower()
     err = validate_password_strength(password)
+    if not err:
+        try:
+            email = online_access.normalize_email(email)
+        except online_access.EmailError as ex:
+            err = str(ex)
     if not err and db.execute(select(User.id).where(User.username == username)).first():
         err = "Username already exists."
     if timezone not in settings.SUPPORTED_TIMEZONES and use_default_schedule != "1":
@@ -227,6 +294,8 @@ def employee_create(request: Request, user: User = Depends(require_admin), db: S
                  password_hash=hash_password(password), is_active=True, created_at=to_db(now_utc()))
         db.add(u)
         db.flush()
+        if email:
+            online_access.set_user_email(db, u, email)
         dflt = sched_svc.get_default_schedule(db)
         if use_default_schedule != "1":
             sched_svc.add_schedule_version(db, u.id, eff, timezone=timezone, start_time=parse_time(start_time),
@@ -240,6 +309,8 @@ def employee_create(request: Request, user: User = Depends(require_admin), db: S
                      + (" — follows global default schedule" if use_default_schedule == "1" else ""), "Employee created")
         db.commit()
         flash(request, f"Employee {u.full_name} created.")
+        if email:
+            _sync_online_access(request, db)
     except (ValueError, InvalidOperation) as e:
         db.rollback()
         flash(request, str(e) or "Invalid input.", "error")
@@ -248,9 +319,11 @@ def employee_create(request: Request, user: User = Depends(require_admin), db: S
 
 @router.post("/employees/{emp_id}/edit", dependencies=[Depends(verify_csrf)])
 def employee_edit(emp_id: int, request: Request, user: User = Depends(require_admin), db: Session = Depends(get_db),
-                  full_name: str = Form(...), username: str = Form(...), reason: str = Form("")):
+                  full_name: str = Form(...), username: str = Form(...), reason: str = Form(""),
+                  email: str | None = Form(None)):
     e = _emp(db, emp_id)
     username = username.strip().lower()
+    email_changed = False
     try:
         if username != e.username and db.execute(select(User.id).where(User.username == username)).first():
             raise ValueError("Username already exists.")
@@ -263,8 +336,16 @@ def employee_edit(emp_id: int, request: Request, user: User = Depends(require_ad
             audit.record(db, user, e, "user", e.id, "username", e.username, username, reason or "Profile edit")
             e.username = username
             changes.append("username")
+        if email is not None:
+            old_email = e.email or ""
+            if online_access.set_user_email(db, e, email):
+                audit.record(db, user, e, "user", e.id, "email", old_email, e.email or "", reason or "Online sign-in email")
+                changes.append("email")
+                email_changed = True
         db.commit()
         flash(request, "Employee updated." if changes else "No changes.")
+        if email_changed:
+            _sync_online_access(request, db)
     except ValueError as ex:
         db.rollback()
         flash(request, str(ex), "error")
@@ -301,6 +382,8 @@ def employee_toggle(emp_id: int, request: Request, user: User = Depends(require_
     db.commit()
     flash(request, f"{e.full_name} {'reactivated' if new else 'deactivated'}."
                    + (f" {ended} approved device(s) revoked." if ended else ""))
+    if e.email:
+        _sync_online_access(request, db)
     return _back(request, "/admin/employees")
 
 
