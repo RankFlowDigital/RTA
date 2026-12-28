@@ -49,11 +49,13 @@
 
 <div class="grid">
 <div class="card">
-  <h2 style="margin-top:0">Profile</h2>
+  <h2 style="margin-top:0" id="profile">Profile</h2>
   <form method="post" action="/admin/employees/{{ emp.id }}/edit" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Full name</label><input type="text" name="full_name" value="{{ emp.full_name }}" required>
     <label>Username</label><input type="text" name="username" value="{{ emp.username }}" required>
+    <label>Email (online sign-in)</label><input type="email" name="email" value="{{ emp.email or '' }}" placeholder="name@example.com">
+    <div class="muted">Used only for the Cloudflare sign-in at the online address. Leave empty to keep this person office-only.</div>
     <label>Reason (logged)</label><input type="text" name="reason" placeholder="Why is this changing?">
     <div class="form-actions"><button class="btn" type="submit">Save profile</button></div>
   </form>

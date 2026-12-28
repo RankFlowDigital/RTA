@@ -21,9 +21,10 @@
 
 <div class="card" id="invites">
   <h2 style="margin-top:0">Invite an employee</h2>
-  <p class="lede" style="margin-top:0">Creates a private link the employee opens on their own phone or computer (same Wi-Fi) to enter their name, username and password. Each link works <strong>once</strong> and expires after <strong>24 hours</strong>. The account stays <em>Pending approval</em> until you approve it.</p>
+  <p class="lede" style="margin-top:0">Creates a private link the employee opens on their own phone or computer ({{ 'from anywhere, through ' ~ online.public if online.public else 'same Wi-Fi' }}) to enter their name, username and password. Each link works <strong>once</strong> and expires after <strong>24 hours</strong>. The account stays <em>Pending approval</em> until you approve it.</p>
   <form method="post" action="/admin/invites/create" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div><label class="muted">Who is this for? (optional note)</label><input type="text" name="note" placeholder="e.g. Maria Santos"></div>
+    <div><label class="muted">Their email (for the online sign-in)</label><input type="email" name="email" placeholder="name@example.com"></div>
     <div class="auto"><button class="btn ok" type="submit">Create invite link</button></div>
   </form>
   {% if new_invite %}
@@ -31,7 +32,8 @@
     <strong>New invite link — copy and send it to the employee:</strong>
     <div class="row" style="margin-top:6px"><input type="text" id="invite-url" value="{{ invite_base }}/join/{{ new_invite }}" readonly onclick="this.select()">
       <button class="btn auto" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('invite-url').value);this.textContent='Copied'">Copy</button></div>
-    <div class="muted" style="margin-top:4px">The link uses this PC's LAN address so it works from employee devices. If your PC's IP changes, create a new link.</div>
+    {% if online.public %}<div class="muted" style="margin-top:4px">The link uses the online address, so it works from anywhere. The person must sign in to Cloudflare with the email on the invite{{ '' if online.sync else ' (add it to the Cloudflare allow-list first, see Online access below)' }}.</div>
+    {% else %}<div class="muted" style="margin-top:4px">The link uses this PC's LAN address so it works from employee devices. If your PC's IP changes, create a new link.</div>{% endif %}
   </div>
   {% endif %}
   {% if invites %}
@@ -57,6 +59,7 @@
         <div><label>Full name</label><input type="text" name="full_name" required></div>
         <div><label>Username</label><input type="text" name="username" required></div>
         <div><label>Initial password (min 8)</label><input type="text" name="password" required></div>
+        <div><label>Email (online sign-in, optional)</label><input type="email" name="email"></div>
       </div>
       <label style="margin-bottom:8px"><input type="checkbox" name="use_default_schedule" value="1" onchange="document.querySelectorAll('#create-sched input,#create-sched select').forEach(function(x){x.disabled=this.checked}.bind(this));document.getElementById('create-sched').style.opacity=this.checked?'.45':'1'"> Follow the <strong>global default shift schedule</strong> ({{ default_schedule.start_time }}–{{ default_schedule.end_time }} {{ default_schedule.timezone }}) — no individual schedule</label>
       <div class="row" id="create-sched">
@@ -76,13 +79,41 @@
   </details>
 </div>
 
+<div class="card" id="online-access">
+  <h2 style="margin-top:0">Online access{% if online.public %} · <a href="{{ online.public }}">{{ online.public }}</a>{% endif %}</h2>
+  <p class="lede" style="margin-top:0">Away from the office, people first sign in to Cloudflare with their email (a code is emailed to them), then log in to RTA as usual. Only the emails below get through. Add an email on each employee's <em>Settings</em> page, or in the Email column below. Deactivated people are left out automatically.</p>
+  <div class="row" style="align-items:flex-start">
+    <div>
+      <label class="muted">Allowed emails ({{ online.emails|length }})</label>
+      <textarea id="online-emails" rows="5" readonly onclick="this.select()">{{ online.emails|join('\n') }}</textarea>
+      <div class="row" style="margin-top:6px">
+        <button class="btn small auto" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('online-emails').value);this.textContent='Copied'">Copy list</button>
+        {% if online.sync %}<form class="inline-form auto" method="post" action="/admin/online-access/sync"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn small ok" type="submit">Update Cloudflare now</button></form>{% endif %}
+      </div>
+      <div class="muted" style="margin-top:6px">{% if online.sync %}Cloudflare is updated automatically when an email is added or changed, or someone is approved or deactivated.
+        {% if online.status %}Last update {{ online.status.at }}: <span class="pill {{ 'ok' if online.status.ok else 'bad' }}">{{ 'ok' if online.status.ok else 'failed' }}</span> {{ online.status.message }}{% endif %}
+        {% else %}Automatic Cloudflare update is off. Paste this list into the Cloudflare policy "RTA allowed people", or ask for the API token to be set up.{% endif %}</div>
+    </div>
+    <div>
+      <label class="muted">Admin email (always allowed)</label>
+      {% for a in online.admins %}
+      <form method="post" action="/admin/online-access/admin-email" class="row" style="margin-bottom:6px"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="admin_id" value="{{ a.id }}">
+        <span class="auto" style="align-self:center">{{ a.full_name }}</span><input type="email" name="email" value="{{ a.email or '' }}" placeholder="admin@example.com"><button class="btn small auto" type="submit">Save</button></form>
+      {% endfor %}
+      {% if online.missing %}<label class="muted" style="margin-top:8px">No email yet ({{ online.missing|length }}) — cannot use the online address</label>
+      <div class="muted">{% for m in online.missing %}<a href="{{ '/admin/employees/' ~ m.id ~ '/settings#profile' if m.role == 'employee' else '#online-access' }}">{{ m.full_name }}</a>{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+    </div>
+  </div>
+</div>
+
 <div class="table-wrap"><table>
-<tr><th>Name</th><th>Username</th><th>Status</th><th>Timezone</th><th>Shift</th><th>Pay</th><th>Actions</th></tr>
+<tr><th>Name</th><th>Username</th><th>Email (online sign-in)</th><th>Status</th><th>Timezone</th><th>Shift</th><th>Pay</th><th>Actions</th></tr>
 {% for e in employees %}
 {% set sched, rate = info[e.id] %}
 <tr>
   <td><a href="/admin/employees/{{ e.id }}/settings">{{ e.full_name }}</a></td>
   <td>{{ e.username }}</td>
+  <td>{% if e.email %}{{ e.email }}{% else %}<a class="muted" href="/admin/employees/{{ e.id }}/settings#profile">add email</a>{% endif %}</td>
   <td>{% if e.is_active %}<span class="pill ok">active</span>{% else %}<span class="pill bad">inactive</span>{% endif %}</td>
   <td>{{ tz_labels.get(sched.timezone, sched.timezone) if sched else '—' }}</td>
   <td class="nowrap">{% if sched %}{{ sched.start_time.strftime('%H:%M') }}–{{ sched.end_time.strftime('%H:%M') }}{% if sched.is_global_default %} <span class="pill info" title="Follows the global default shift schedule">default</span>{% endif %}{% else %}—{% endif %}</td>
@@ -96,6 +127,6 @@
         <input type="text" name="password" placeholder="New password (min 8)" required><button class="btn small" type="submit">Set</button></form></details>
   </td>
 </tr>
-{% else %}<tr><td colspan="7" class="muted">No approved employees yet. Create an invite link above.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="muted">No approved employees yet. Create an invite link above.</td></tr>{% endfor %}
 </table></div>
 {% endblock %}
