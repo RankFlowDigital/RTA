@@ -143,6 +143,19 @@ rem device for the browser, so always using the same address keeps the admin's a
 set "OPEN_URL=http://localhost:%PORT%"
 if defined PUBLIC_BASE_URL set "OPEN_URL=%PUBLIC_BASE_URL%"
 
+rem Installed as a background service (RTA-Control.bat -> Install)? Then the service runs the app: restart it so
+rem an update is loaded, instead of starting a second copy in this window.
+if exist "%~dp0service\installed.flag" (
+    echo.
+    echo [service] RTA runs as a background service on this PC ^(starts with Windows, restarts itself^).
+    echo           Restarting it so any update is loaded ...
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0service\rta-control.ps1" -Action restart
+    if /i "%OPEN_BROWSER%"=="true" start "" %OPEN_URL%
+    echo.
+    echo Status, stop and restart: double-click RTA-Control.bat in this folder.
+    goto :done
+)
+
 echo [check] Stopping any copy of the app that is already running ...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop_app.ps1" -Port %PORT%
 if errorlevel 1 (
