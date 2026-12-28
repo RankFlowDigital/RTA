@@ -1397,13 +1397,25 @@ def devices_page(request: Request, user: User = Depends(require_admin), db: Sess
     from ..models import DEVICE_KINDS
     people = {u.id: u for u in db.execute(select(User)).scalars()}
     rows = devices.listing(db, employee_id)
+    everyone = devices.listing(db)
+    overview = []
+    for p in sorted(people.values(), key=lambda u: (not u.is_admin, u.full_name.lower())):
+        if not p.is_active or p.approval_status != APPROVAL_APPROVED:
+            continue
+        mine = [d for d in everyone if d.user_id == p.id]
+        overview.append({"person": p, "limit": devices.limit_for(p),
+                         "approved": [d for d in mine if d.status == "approved"],
+                         "pending": [d for d in mine if d.status == "pending"]})
+    overview.sort(key=lambda r: (not r["pending"], not r["person"].is_admin, r["person"].full_name.lower()))
     return render(request, "admin/devices.html", {
         "user": user, "rows": rows, "people": people, "employee_id": employee_id,
         "employees": sorted(people.values(), key=lambda u: u.full_name.lower()),
         "events": devices.recent_events(db, employee_id), "kinds": DEVICE_KINDS,
         "lock_on": settings.DEVICE_LOCK_ENABLED, "max_devices": settings.MAX_DEVICES_PER_USER,
         "secret_ok": settings.DEVICE_ALLOW_SECRET_FALLBACK,
-        "approved_counts": {uid: devices.approved_count(db, uid) for uid in people}})
+        "approved_counts": {uid: devices.approved_count(db, uid) for uid in people},
+        "limits": {uid: devices.limit_for(p) for uid, p in people.items()}, "overview": overview,
+        "pending_total": sum(len(r["pending"]) for r in overview)})
 
 
 @router.post("/devices/{device_id}/{action}", dependencies=[Depends(verify_csrf)])
@@ -1418,10 +1430,14 @@ def devices_action(device_id: int, action: str, request: Request, user: User = D
     try:
         if action == "approve":
             old = dev.status
+            others = [d.id for d in devices.pending_for_user(db, dev.user_id) if d.id != dev.id]
             devices.approve(db, dev, user.full_name, name, ip)
+            closed = sum(1 for d in devices.pending_for_user(db, dev.user_id) if d.id in others)
+            closed = len(others) - closed
             audit.record(db, user, owner, "device", dev.id, "status", old, "approved",
                          reason.strip() or f"Device approved: {dev.name}")
-            msg = f"Approved {dev.name} for {owner.full_name}."
+            msg = f"Approved {dev.name} for {owner.full_name}." + (
+                f" {closed} other request(s) from this person were closed." if closed else "")
         elif action == "reject":
             devices.reject(db, dev, user.full_name, reason.strip(), ip)
             audit.record(db, user, owner, "device", dev.id, "status", "pending", "rejected",
@@ -1429,10 +1445,11 @@ def devices_action(device_id: int, action: str, request: Request, user: User = D
             msg = f"Rejected {dev.name}."
         elif action == "revoke":
             if not reason.strip():
-                raise devices.DeviceError("A reason is required to revoke a device.")
+                raise devices.DeviceError("A reason is required to remove a device.")
             n = devices.revoke(db, dev, user.full_name, reason.strip(), ip)
             audit.record(db, user, owner, "device", dev.id, "status", "approved", "revoked", reason.strip())
-            msg = f"Revoked {dev.name} for {owner.full_name}; {n} open session(s) ended."
+            msg = (f"Removed {dev.name} for {owner.full_name}; it can no longer sign in and {n} open session(s) "
+                   "ended. Their next sign-in on a new device will wait here for your approval.")
         elif action == "rename":
             if not name.strip():
                 raise devices.DeviceError("Enter a name.")
