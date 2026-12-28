@@ -131,11 +131,17 @@ rem ---------------------------------------------------------------- 5. stop any
 set "HOST=0.0.0.0"
 set "PORT=8000"
 set "OPEN_BROWSER=true"
+set "PUBLIC_BASE_URL="
 for /f "usebackq eol=# tokens=1,* delims==" %%a in (".env") do (
     if /i "%%a"=="HOST" set "HOST=%%b"
     if /i "%%a"=="PORT" set "PORT=%%b"
     if /i "%%a"=="OPEN_BROWSER" set "OPEN_BROWSER=%%b"
+    if /i "%%a"=="PUBLIC_BASE_URL" set "PUBLIC_BASE_URL=%%b"
 )
+rem The browser opens the online address when there is one: with the device lock on, each address is a separate
+rem device for the browser, so always using the same address keeps the admin's approved device.
+set "OPEN_URL=http://localhost:%PORT%"
+if defined PUBLIC_BASE_URL set "OPEN_URL=%PUBLIC_BASE_URL%"
 
 echo [check] Stopping any copy of the app that is already running ...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop_app.ps1" -Port %PORT%
@@ -147,6 +153,7 @@ if errorlevel 1 (
 
 rem ---------------------------------------------------------------- 6. start
 echo.
+if defined PUBLIC_BASE_URL echo Online (everyone): %PUBLIC_BASE_URL%
 echo Admin (this PC):  http://localhost:%PORT%
 echo Employees (LAN):  http://attendance.local:%PORT%
 for /f "tokens=2 delims=:" %%A in ('ipconfig ^| findstr /c:"IPv4 Address"') do echo                   or http://%%A:%PORT%  (this PC's current IP)
@@ -154,7 +161,7 @@ echo Press Ctrl+C to stop.
 echo.
 
 if /i "%OPEN_BROWSER%"=="true" (
-    start "" /b cmd /c "timeout /t 3 /nobreak >nul & start "" http://localhost:%PORT%"
+    start "" /b cmd /c "timeout /t 5 /nobreak >nul & start "" %OPEN_URL%"
 )
 
 "%VENV_PY%" -m uvicorn app.main:app --host %HOST% --port %PORT%
