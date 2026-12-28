@@ -55,6 +55,13 @@ class Settings:
     # Default order for USD contractors in payroll and the payment report until an admin saves one in
     # System settings. Kept in .env so no real names live in the source code.
     USD_DISPLAY_ORDER: str = os.getenv("USD_DISPLAY_ORDER", "").strip()
+    # Device lock: only admin-approved devices can sign in (see services/devices.py). OFF by default so an
+    # update never locks anyone out; turn on per install in .env after approving the admin's own device.
+    DEVICE_LOCK_ENABLED: bool = _bool("DEVICE_LOCK_ENABLED", False)
+    MAX_DEVICES_PER_USER: int = int(os.getenv("MAX_DEVICES_PER_USER", "2"))
+    # Plain-HTTP pages cannot use the browser's crypto keys, so a random device secret is used there instead.
+    # Set false once RTA is reached only over HTTPS (Cloudflare) or localhost.
+    DEVICE_ALLOW_SECRET_FALLBACK: bool = _bool("DEVICE_ALLOW_SECRET_FALLBACK", True)
 
     SUPPORTED_TIMEZONES = ["Asia/Manila", "America/Los_Angeles"]
 

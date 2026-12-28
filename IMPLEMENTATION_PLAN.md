@@ -264,6 +264,22 @@ grace default, retention, backup now, cleanup now, system log).
   `run.bat` prints both the name and the current IPv4 addresses at startup.
 * Config: `ENABLE_MDNS` (default true), `MDNS_NAME`. No attendance, payroll or record logic touched.
 
+## 6h. Device lock (proof of concept, off by default)
+
+* Tables `devices` (user, name, kind key|secret, public_key, fingerprint, status pending|approved|rejected|revoked,
+  decided_by/at, last_seen), `user_sessions` (sha256 of the cookie token → user, device, expires, revoked_at),
+  `device_events` (append-only log). Created by `create_all`; no change to existing tables.
+* `static/device.js`: in a secure context an ECDSA P-256 key pair is generated with a non-extractable private key
+  and kept in IndexedDB; at sign-in it fetches `/login/challenge` and signs `rta-login:<nonce>:<username>`
+  (raw r||s). In an insecure context (plain HTTP) a random 32-byte secret is kept instead.
+* `services/devices.py`: `credential_from_form` (single-use 5-minute challenge, signature check with
+  `cryptography`), `check_login_device` (new → pending + log, pending/rejected/revoked → refused),
+  `start_session` / `session_ok` / `end_session`, `approve` (per-user limit) / `reject` / `revoke` (ends sessions),
+  `revoke_all_for_user` (on deactivation). `auth.get_current_user` calls `session_ok` on every request when
+  `DEVICE_LOCK_ENABLED`, so pages, forms and the JSON API are all covered server-side.
+* Admin → Devices (`/admin/devices`, admin only); `python -m app.cli devices | approve-device [id]` at the server.
+* `stop_app.ps1` now stops only the copy from its own folder / port, so a test copy can run beside production.
+
 ## 7. Retention
 
 Daily job (`RETENTION_HOUR`, default 02:00 server time):
