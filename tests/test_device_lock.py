@@ -6,7 +6,7 @@ import re
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.config import settings
 from app.models import AuditLog, Device, DeviceEvent, UserSession
@@ -164,7 +164,7 @@ def test_http_fallback_secret_and_switch(client, db, lock_on, monkeypatch):
     assert device_login(client, "alice", "password123", secret=secret)[0].status_code == 303
     client.cookies.clear()
     r, _ = device_login(client, "alice", "password123", secret=base64.b64encode(b"t" * 32).decode())
-    assert r.status_code == 403 and "Waiting for approval" in r.text                      # a different secret = new device
+    assert r.status_code == 403 and "already linked to a registered device" in r.text     # a different secret = other device
     monkeypatch.setattr(settings, "DEVICE_ALLOW_SECRET_FALLBACK", False)
     client.cookies.clear()
     r, _ = device_login(client, "alice", "password123", secret=secret)
@@ -180,7 +180,12 @@ def test_only_admins_can_approve_and_limit_applies(client, db, lock_on):
     for k in keys:
         device_login(client, "alice", "password123", key=k)
     devs = db.execute(select(Device).where(Device.user_id == e.id).order_by(Device.id)).scalars().all()
-    approve_via_db(db, devs[0].id)
+    devices.approve(db, devs[0], "test admin")             # the other two requests are closed automatically
+    db.commit()
+    assert [d.status for d in db.execute(select(Device).where(Device.user_id == e.id).order_by(Device.id)).scalars()] \
+        == ["approved", "rejected", "rejected"]
+    devs[1].status = "pending"                              # pretend one is still waiting, to test the controls
+    db.commit()
     device_login(client, "alice", "password123", key=keys[0])
     # Alice, signed in on her approved device, cannot reach or use the admin device controls
     assert client.get("/admin/devices", follow_redirects=False).status_code in (302, 303, 403)
@@ -189,10 +194,13 @@ def test_only_admins_can_approve_and_limit_applies(client, db, lock_on):
     assert r.status_code in (302, 303, 403)
     db.expire_all()
     assert db.get(Device, devs[1].id).status == "pending"
-    # the per-person limit (2) is enforced on approval
-    approve_via_db(db, devs[1].id)
-    with pytest.raises(devices.DeviceError, match="already has 2"):
-        devices.approve(db, db.get(Device, devs[2].id), "test admin")
+    # an employee has one registered device: a second cannot be approved until the first is removed
+    with pytest.raises(devices.DeviceError, match="Remove it first"):
+        devices.approve(db, db.get(Device, devs[1].id), "test admin")
+    devices.revoke(db, db.get(Device, devs[0].id), "test admin", "new phone")
+    devices.approve(db, db.get(Device, devs[1].id), "test admin")
+    db.commit()
+    assert db.get(Device, devs[1].id).status == "approved"
 
 
 def test_deactivating_a_user_revokes_devices(client, db, lock_on):
@@ -238,3 +246,50 @@ def test_lock_off_keeps_todays_login(client, db):
     login(client, "alice", "password123")                                   # unchanged behaviour
     assert client.get("/me").status_code == 200
     assert db.execute(select(Device)).first() is None
+
+
+def test_employee_one_device_message_remove_and_replace(client, db, lock_on):
+    admin = make_admin(db)
+    e = make_employee(db)
+    old, new = BrowserKey(), BrowserKey()
+    device_login(client, "alice", "password123", key=old)
+    approve_via_db(db, db.execute(select(Device).where(Device.user_id == e.id)).scalar_one().id)
+    assert device_login(client, "alice", "password123", key=old)[0].status_code == 303
+    assert client.get("/me").status_code == 200
+    # another device: the exact message, and no request is created
+    other = type(client)(client.app, client=("127.0.0.1", 34567))
+    r, _ = device_login(other, "alice", "password123", key=new)
+    assert r.status_code == 403
+    assert "Your account is already linked to a registered device. Please log in using that device." in r.text
+    assert "Waiting for approval" not in r.text
+    assert db.execute(select(func.count()).select_from(Device).where(Device.user_id == e.id)).scalar_one() == 1
+    # the admin removes the old device: its session ends at once
+    dev = db.execute(select(Device).where(Device.user_id == e.id)).scalar_one()
+    devices.revoke(db, dev, "admin", "new phone")
+    db.commit()
+    assert client.get("/me", follow_redirects=False).status_code in (302, 303)
+    # the new device can now ask, waits for approval, and gets in once approved
+    r, _ = device_login(other, "alice", "password123", key=new)
+    assert r.status_code == 403 and "Waiting for approval" in r.text
+    newdev = db.execute(select(Device).where(Device.user_id == e.id, Device.status == "pending")).scalar_one()
+    approve_via_db(db, newdev.id)
+    assert device_login(other, "alice", "password123", key=new)[0].status_code == 303
+    # and the removed device stays out
+    r, _ = device_login(client, "alice", "password123", key=old)
+    assert r.status_code == 403 and "not allowed" in r.text
+
+
+def test_admin_keeps_two_devices_and_devices_page_overview(client, db, lock_on):
+    admin = make_admin(db)
+    e = make_employee(db)
+    a1, a2, k = BrowserKey(), BrowserKey(), BrowserKey()
+    for key in (a1, a2):
+        device_login(client, "admin", "adminpass123", key=key)
+    ids = [d.id for d in db.execute(select(Device).where(Device.user_id == admin.id).order_by(Device.id)).scalars()]
+    approve_via_db(db, ids[0])
+    approve_via_db(db, ids[1])                                    # admins: up to MAX_DEVICES_PER_USER (2)
+    other = type(client)(client.app, client=("127.0.0.1", 45678))
+    device_login(other, "alice", "password123", key=k)            # Alice's first device waits
+    assert device_login(client, "admin", "adminpass123", key=a1)[0].status_code == 303
+    page = client.get("/admin/devices").text
+    assert "Employees and their devices" in page and "1 waiting for approval" in page and "Remove device" in page
