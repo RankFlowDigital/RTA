@@ -1,4 +1,4 @@
 @echo off
-schtasks /delete /f /tn "Local Attendance Payroll Tracker"
-echo Automatic start removed (if it existed).
-pause
+rem Removes the RTA background service (and stops it). Same as RTA-Control.bat -> Remove.
+cd /d "%~dp0"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0service\rta-control.ps1" -Action uninstall

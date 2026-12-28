@@ -30,9 +30,20 @@ See `IMPLEMENTATION_PLAN.md` for the architecture, data model and calculation ru
    `run.bat setup` (or the optional `setup.bat`) runs the install/verify part only and exits.
 4. Leave the `run.bat` window open while people use the system (closing it stops the server).
 
-**Task Scheduler (auto-start at logon):** Task Scheduler → Create Task → *Actions* → Start a program:
-Program `C:\AttendanceTracker\run.bat`, **Start in** `C:\AttendanceTracker` → *Triggers*: At log on.
-`run.bat` performs the same dependency check there, so an updated `requirements.txt` is applied automatically.
+**Run in the background (recommended for the server PC):** double-click `RTA-Control.bat` → *6 Install*
+(asks for administrator permission once). This registers the Windows Task Scheduler task **RTA Server**:
+
+* starts when the PC starts (30 s after boot), **before anyone signs in**, as SYSTEM, with **no window**;
+* a supervisor (`service\rta-service.ps1`) starts the app again whenever it stops unexpectedly (5 s, then
+  longer after repeated quick failures, up to 2 min); Task Scheduler restarts the supervisor itself if needed;
+* logs: `logs\service-YYYY-MM.log` (service events + the app's console output of earlier runs),
+  `logs\rta-console.log` / `.err` (current run), plus the app's own `system.log` and `error.log`.
+
+`RTA-Control.bat` is the admin panel: **Status** (service, process, web check, Cloudflare connector, last
+log lines), **Start**, **Stop** (stays stopped until Start), **Restart**, **Logs**, **Install/repair**,
+**Remove**. Also usable directly: `RTA-Control.bat status|start|stop|restart|logs|install|uninstall`.
+With the service installed, `run.bat` installs any updated packages and then **restarts the service**
+instead of opening a second copy; `stop.bat` stops it through the service.
 
 Linux/macOS: `./run.sh` (same behaviour; `./run.sh setup` installs only).
 
@@ -301,11 +312,10 @@ The app is designed so that losing power never loses attendance:
   automatically; their logins survive the restart. Anyone who could not clock in/out during the outage
   uses a normal correction request.
 
-**Bring the server back automatically:** run `install_autostart.bat` once. It registers a Task
-Scheduler task that runs `run.bat` at logon, and `run.bat` clears any leftover copy, verifies
-dependencies and starts the app. If the PC should recover with nobody present, also let Windows sign
-in automatically after boot (Settings → Accounts → Sign-in options, or `netplwiz`).
-`uninstall_autostart.bat` removes the task. Only a UPS can keep the app *running* during the outage
+**Bring the server back automatically:** install the background service (`RTA-Control.bat` → *Install*;
+`install_autostart.bat` does the same). It starts with Windows before anyone signs in, so no automatic
+sign-in is needed. In the PC's BIOS/UEFI, "Restore on AC power loss: Power On" makes the PC itself start
+again after a power cut. `uninstall_autostart.bat` removes the service. Only a UPS can keep the app *running* during the outage
 itself; this recovery makes sure nothing is lost while it is down.
 
 ## 6. Tests

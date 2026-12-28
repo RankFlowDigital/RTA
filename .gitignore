@@ -17,3 +17,7 @@ data/.secret_key
 *.log
 .env.*
 !.env.example
+
+# Background service: per-PC state files
+service/stop.flag
+service/installed.flag
