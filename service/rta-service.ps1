@@ -77,7 +77,7 @@ try {
         Write-ServiceLog "Starting RTA on ${bind}:$port"
         $started = Get-Date
         $proc = Start-Process -FilePath $Python -WorkingDirectory $Root -NoNewWindow -PassThru `
-            -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', $bind, '--port', $port) `
+            -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', $bind, '--port', $port, '--no-access-log') `
             -RedirectStandardOutput $Console -RedirectStandardError "$Console.err"
         $null = $proc.Handle          # keeps the exit code readable after the process ends (PowerShell quirk)
         $proc.WaitForExit()

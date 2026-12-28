@@ -20,6 +20,9 @@ from .templating import templates
 
 log = logging.getLogger("lapt")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# The scheduler logs every 30-second heartbeat at INFO; keep only its warnings and errors (the app's own
+# events still go to logs/system.log).
+logging.getLogger("apscheduler").setLevel(logging.WARNING)
 
 
 def _is_private(ip: str) -> bool:
