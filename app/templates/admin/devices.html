@@ -4,12 +4,39 @@
 <h1>Devices</h1>
 <div class="card">
   {% if lock_on %}
-  <p style="margin:0"><span class="pill ok">Device lock is ON</span> Only devices approved here can sign in. A correct password on any other device creates a request below and nothing more. Limit: {{ max_devices }} approved device(s) per person.{% if secret_ok %} Plain-HTTP addresses use the weaker browser-secret method.{% endif %}</p>
+  <p style="margin:0"><span class="pill ok">Device lock is ON</span> Only devices approved here can sign in. Each employee has <strong>one</strong> registered device; admins up to {{ max_devices }}. An employee who already has a registered device is refused on any other device (no request is created). To switch an employee to a new phone or computer: <strong>Remove</strong> the old device below, the employee signs in on the new one, and you approve it here.{% if secret_ok %} The office address (plain HTTP) uses a weaker browser secret; the online address uses a protected key. Each address counts as a separate device.{% endif %}</p>
   {% else %}
   <p style="margin:0"><span class="pill warn">Device lock is OFF</span> Anyone with a correct password can sign in from any device. To turn it on, approve your own device first (sign in once with the lock on in a test copy, or use <code>python -m app.cli approve-device</code> at the server PC), then set <code>DEVICE_LOCK_ENABLED=true</code> in <code>.env</code> and restart RTA.</p>
   {% endif %}
 </div>
 
+<h2 id="people">Employees and their devices{% if pending_total %} <span class="pill warn">{{ pending_total }} waiting for approval</span>{% endif %}</h2>
+<div class="table-wrap"><table>
+<tr><th>Person</th><th>Registered device</th><th>Waiting for approval</th></tr>
+{% for r in overview %}{% set p = r.person %}
+<tr>
+  <td><a href="/admin/devices?employee_id={{ p.id }}">{{ p.full_name }}</a>{% if p.is_admin %} <span class="pill info">admin</span>{% endif %}<div class="muted">{{ r.approved|length }} of {{ r.limit }}</div></td>
+  <td style="white-space:normal">
+    {% for d in r.approved %}
+    <div style="margin-bottom:6px"><strong>{{ d.name }}</strong> <span class="muted">· {{ kinds.get(d.kind, d.kind) }} · last used {{ d.last_seen_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if d.last_seen_at else 'never' }}</span>
+      <form method="post" action="/admin/devices/{{ d.id }}/revoke" class="row" style="margin-top:4px" onsubmit="return confirm('Remove this device? It is signed out at once and can no longer sign in.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="text" name="reason" placeholder="Reason, e.g. new phone" required><button class="btn small bad auto" type="submit">Remove device</button></form></div>
+    {% else %}<span class="muted">none</span>{% endfor %}
+  </td>
+  <td style="white-space:normal">
+    {% for d in r.pending %}
+    <div style="margin-bottom:8px"><strong>{{ d.name }}</strong> <span class="muted">· {{ kinds.get(d.kind, d.kind) }} · requested {{ d.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</span>
+      <div class="row" style="margin-top:4px">
+        <form method="post" action="/admin/devices/{{ d.id }}/approve" class="inline-form auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="name" value="{{ d.name }}"><button class="btn small ok" type="submit" {{ 'disabled title="Remove the registered device first"' if r.approved|length >= r.limit }}>Approve</button></form>
+        <form method="post" action="/admin/devices/{{ d.id }}/reject" class="inline-form auto"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn small bad" type="submit">Reject</button></form>
+      </div></div>
+    {% else %}<span class="muted">—</span>{% endfor %}
+  </td>
+</tr>
+{% endfor %}
+</table></div>
+
+<h2>All devices (details and history)</h2>
 <div class="card">
   <form method="get" class="row" action="/admin/devices">
     <div><label class="muted">Person</label><select name="employee_id"><option value="0">Everyone</option>{% for p in employees %}<option value="{{ p.id }}" {{ 'selected' if p.id == employee_id }}>{{ p.full_name }}{{ ' (admin)' if p.is_admin }}</option>{% endfor %}</select></div>
@@ -21,9 +48,9 @@
 <tr><th>Person</th><th>Device</th><th>Status</th><th>Requested</th><th>Last used</th><th>Action</th></tr>
 {% for d in rows %}{% set p = people.get(d.user_id) %}
 <tr>
-  <td>{{ p.full_name if p else '?' }}{% if p and p.is_admin %} <span class="pill info">admin</span>{% endif %}{% if p and not p.is_active %} <span class="pill bad">deactivated</span>{% endif %}<div class="muted">{{ approved_counts.get(d.user_id, 0) }} of {{ max_devices }} approved</div></td>
+  <td>{{ p.full_name if p else '?' }}{% if p and p.is_admin %} <span class="pill info">admin</span>{% endif %}{% if p and not p.is_active %} <span class="pill bad">deactivated</span>{% endif %}<div class="muted">{{ approved_counts.get(d.user_id, 0) }} of {{ limits.get(d.user_id, 1) }} approved</div></td>
   <td style="white-space:normal;max-width:280px"><strong>{{ d.name }}</strong><div class="muted">{{ kinds.get(d.kind, d.kind) }}</div><div class="muted" style="font-size:12px">#{{ d.id }} · {{ d.user_agent[:90] }}</div></td>
-  <td><span class="pill {{ 'warn' if d.status == 'pending' else ('ok' if d.status == 'approved' else 'bad') }}">{{ d.status }}</span>{% if d.decided_by %}<div class="muted">by {{ d.decided_by }}{{ ', ' ~ d.decided_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if d.decided_at }}</div>{% endif %}{% if d.note %}<div class="muted">{{ d.note }}</div>{% endif %}</td>
+  <td><span class="pill {{ 'warn' if d.status == 'pending' else ('ok' if d.status == 'approved' else 'bad') }}">{{ 'removed' if d.status == 'revoked' else d.status }}</span>{% if d.decided_by %}<div class="muted">by {{ d.decided_by }}{{ ', ' ~ d.decided_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if d.decided_at }}</div>{% endif %}{% if d.note %}<div class="muted">{{ d.note }}</div>{% endif %}</td>
   <td class="nowrap">{{ d.created_at.strftime('%Y-%m-%d %H:%M') }} UTC<div class="muted">{{ d.created_ip }}</div></td>
   <td class="nowrap">{{ d.last_seen_at.strftime('%Y-%m-%d %H:%M') ~ ' UTC' if d.last_seen_at else '—' }}<div class="muted">{{ d.last_ip }}</div></td>
   <td>
@@ -35,7 +62,7 @@
       <input type="text" name="reason" placeholder="Reason (optional)"><button class="btn small bad" type="submit" style="margin-top:4px">Reject</button></form>
     {% elif d.status == 'approved' %}
     <form method="post" action="/admin/devices/{{ d.id }}/revoke" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="text" name="reason" placeholder="Reason, e.g. phone lost" required><button class="btn small bad" type="submit" style="margin-top:4px">Revoke now</button></form>
+      <input type="text" name="reason" placeholder="Reason, e.g. new phone" required><button class="btn small bad" type="submit" style="margin-top:4px">Remove device</button></form>
     <details style="margin-top:6px"><summary class="muted">Rename</summary>
       <form method="post" action="/admin/devices/{{ d.id }}/rename" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="text" name="name" value="{{ d.name }}" maxlength="60"><button class="btn small" type="submit" style="margin-top:4px">Save</button></form></details>
