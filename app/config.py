@@ -67,6 +67,9 @@ class Settings:
     # Online address employees use (e.g. https://track.example.com). When set, invite links use it so they
     # work from anywhere; when empty, invite links use this PC's office (LAN) address as before.
     PUBLIC_BASE_URL: str = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    # true (default): every online request must carry a valid Cloudflare Access sign-in (email code).
+    # false: the Cloudflare sign-in step is switched off and online visitors go straight to RTA's own login.
+    CF_ACCESS_REQUIRED: bool = _bool("CF_ACCESS_REQUIRED", True)
     # Optional: keep the Cloudflare Access allow-list in step with employee emails (services/online_access.py).
     # The API token needs only "Access: Apps and Policies - Edit" on this account. All three must be set.
     CF_API_TOKEN: str = os.getenv("CF_API_TOKEN", "").strip()
