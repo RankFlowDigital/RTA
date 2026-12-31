@@ -144,3 +144,21 @@ def test_online_visitors_with_public_address(db, configured, keypair):
     assert outside.get("/login", headers={**cf, "cf-access-jwt-assertion": make_token(keypair, aud=["x"])}).status_code == 403
     r = outside.get("/login")
     assert r.status_code == 403 and "local network" in r.text
+
+
+def test_cloudflare_sign_in_can_be_switched_off(db, monkeypatch):
+    """CF_ACCESS_REQUIRED=false: online visitors reach RTA's own login without the Cloudflare email code, and every
+    page still needs an RTA login. Visitors from the internet without Cloudflare headers are still refused."""
+    from fastapi.testclient import TestClient
+    from app.config import settings
+    from app.main import app
+    monkeypatch.setattr(settings, "CF_ACCESS_REQUIRED", False)
+    make_admin(db)
+    make_employee(db)
+    db.commit()
+    outside = TestClient(app, client=("93.184.216.34", 40000))
+    cf = {"cf-ray": "8f00000000000000-SIN", "cf-connecting-ip": "93.184.216.34"}
+    assert outside.get("/login", headers=cf).status_code == 200
+    assert outside.get("/admin", headers=cf, follow_redirects=False).status_code in (302, 303)   # RTA login required
+    assert outside.get("/me", headers=cf, follow_redirects=False).status_code in (302, 303)
+    assert outside.get("/login").status_code == 403                                           # no Cloudflare: refused

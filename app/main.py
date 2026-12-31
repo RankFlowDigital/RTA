@@ -49,6 +49,9 @@ def create_app() -> FastAPI:
             # Invite pages and static files: a new hire has no Cloudflare sign-in yet. Cloudflare lets these
             # paths through (Bypass policy); the private, single-use invite token protects the page itself.
             pass
+        elif cf_access.via_cloudflare(request.headers) and not settings.CF_ACCESS_REQUIRED:
+            # Cloudflare sign-in switched off (CF_ACCESS_REQUIRED=false): RTA's own login protects every page.
+            pass
         elif cf_access.via_cloudflare(request.headers):
             # Came in through Cloudflare (Tunnel). The visitor's address is a public one (uvicorn applies the
             # tunnel's X-Forwarded-For), so the office-network check cannot apply: a valid Cloudflare Access
